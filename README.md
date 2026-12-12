@@ -168,8 +168,8 @@ wanted, and a `*u8` to C. `hs x` hashes a number or what a slice holds (a `u64`)
 
 `+ - * / % & | ^ << >>` with a slice (of numbers) on either side work element by element, a number on the other side
 standing for each element: `a*b + 1` is a new slice (`mk`, of the shorter's length), `-s` is `0 - s`, and `s += t`,
-`s *= 2` ... change `s` in place. Each is a loop, as one would write it (so mcc vectorises it): `sum(a*b)` is a dot
-product. An array takes part as `a[]` (`a + 1` of an array is still an address).
+`s *= 2` ... change `s` in place. A whole expression is one loop, as one would write it (so mcc vectorises it),
+its numbers evaluated once: `(a*b + c) / 2` makes one slice, `s += t*k` none; `sum(a*b)` is a dot product. An array takes part as `a[]` (`a + 1` of an array is still an address).
 
     sum s:[]i =
       t = 0

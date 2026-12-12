@@ -30,5 +30,6 @@ abstraction, with Python-like surface syntax over s-expressions.
   and an IF_ASM call; main.c brackets generation with gas_begin/gas_end (mcc's assembler takes the host's text).
 - Loops (gen_loop, gen_each) are rotated (test before the body and again at the latch), the shape mcc's vectoriser
   wants. `MLFLAGS=-O0 sh tests/run.sh` runs the suite unoptimised.
-- Element-wise slice arithmetic: check.c elementwise() rewrites `a op b` (a slice on either side) to a `do` of
-  temporaries `_aK _bK _nK _rK _iK` and a loop; `s op= t` to the loop in place.
+- Element-wise slice arithmetic: check.c elementwise() rewrites an expression of + - * ... with a slice in it (ew_of,
+  which must not check the operations within: checked, they become slices) to one loop: ew_elem binds each leaf to
+  a temporary `_sK`, `_nK` the shortest length; `s op= e` is the loop in place.
