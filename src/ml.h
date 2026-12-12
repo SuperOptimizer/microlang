@@ -52,7 +52,7 @@ typedef struct Node {
     u8 paren; /* reader: a list written in parentheses, ((f x)) is a list of one */
     u32 line, col;
     u32 sym; /* N_SYM: interned name */
-    u64 i;   /* N_INT */
+    u64 i;   /* N_INT; N_SYM in a kernel: 1 + which of tx ty tz bx .. iz it is */
     double f; /* N_FLT */
     char *s;  /* N_STR: bytes, NUL terminated; n is their count */
     u32 n;    /* N_LIST: number of kids; N_STR: length */
@@ -83,6 +83,7 @@ struct Var {
     u32 name;
     Ty *ty;
     u8 global, param;
+    u8 shared; /* sh x:T in a kernel: one for the block, in the device's shared memory (global, by its symbol) */
     u32 sym;  /* global: object symbol */
     u32 slot; /* local: stack slot (generator) */
     Var *next;
@@ -103,6 +104,7 @@ struct Fn {
     u8 has_ret;
     u8 lambda;   /* written in place: (fn (params) body) */
     u8 guessed;  /* a call was given i64 while what it returns was still being worked out */
+    u8 kernel;   /* gpu name params = body: device code, launched with go */
     u32 sym;     /* object symbol */
     Fn *next;
 };
@@ -112,6 +114,6 @@ void check_program(Node *top);
 Fn *fn_find(u32 name);
 
 /* gen.c */
-void gen_program(Node *top, Obj *o, int dump_ir);
+int gen_program(Node *top, Obj *o, int dump_ir); /* whether there are kernels (the program then links the CUDA run time) */
 
 #endif

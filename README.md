@@ -23,6 +23,8 @@ mcc's optimiser, x86-64 code generator, object writer and linker take over.
 
 `MICROC` defaults to `../microc`. `ml` links mcc's sources (all but its `main.c`) and calls that tree's
 `build/stage0/mcc` to link programs. `ML_MCC=path` in the environment names another mcc. Target: x86-64 Linux.
+Programs with kernels link mcc's CUDA run time from beside that mcc; build it in the microc tree with
+`make x64 && sh mkcuda.sh build/stage0/mcc build/stage0`. Its CPU half (mcuda) runs the PTX without a GPU.
 
     ml prog.ml [-o prog]     compile and link (a.out)
     ml -r prog.ml [args]     compile, run, exit with its status
@@ -30,6 +32,7 @@ mcc's optimiser, x86-64 code generator, object writer and linker take over.
     ml --sx prog.ml          the program as s-expressions
     ml --ex prog.ml          ... with its macros expanded
     ml --ir prog.ml          mcc's IR of each function, optimised
+    ml --ptx k.ptx prog.ml   also the kernels' PTX, as text
     ml -O0 | -O1 | -O2       as mcc's
 
 ## One syntax, two spellings
@@ -153,6 +156,28 @@ or its parenthesised group.
     map a 5 \x: x*x+1
     qsort v 5 4 \p:*u8 q:*u8: (*p:*f32 > *q:*f32):i32 - (*p:*f32 < *q:*f32):i32
 
+**GPU.** `gpu name params = body` is a kernel: it is compiled to PTX by mcc's back end and embedded in the
+program. `go k grid block args...` launches `grid` blocks of `block` threads. In a kernel, `tx ty tz`, `bx by bz`,
+`dx dy dz` and `gx gy gz` are CUDA's threadIdx, blockIdx, blockDim and gridDim, and `ix iy iz` the thread's
+place in the whole grid (`bx*dx+tx`). `sh s:[256]f32` is memory shared by the block, `sync` waits for the
+block's threads (on the host: for the device), `xadd p v` adds atomically and gives what was there (host or
+device). `gm n` is n bytes, cleared, that host and device share. Ordinary functions called from a kernel are
+compiled for the device too.
+
+    gpu red p:*f32 n:i32 out:*f32 =
+      sh s:[256]f32
+      s[tx] = ? ix<n p[ix] 0
+      sync
+      k = dx/2
+      @ k > 0
+        ? tx < k: s[tx] += s[tx+k]
+        sync
+        k >>= 1
+      ? tx == 0: out[bx] = s[0]
+    ...
+      go red (n+255)/256 256 p n out
+      sync
+
 **C.** `ext` declares any C function; `printf puts putchar getchar malloc calloc realloc free memcpy memset memcmp
 strlen strcmp atoi atol exit abs sqrt sin cos exp log pow fabs floor` are already declared, and a program's own
 `ext` of the same name replaces those. A call of an undeclared function is a call of C's that returns an `i32`, as
@@ -192,5 +217,5 @@ More are in `tests/`.
 
 ## Not there yet
 
-Closures, macros that run code at compile time, generics, modules, GPU kernels through mcc's PTX back end, arm64 targets, and debug
+Closures, macros that run code at compile time, generics, modules, 2-D and 3-D launch shapes, float atomics, arm64 targets, and debug
 information.

@@ -132,7 +132,9 @@ static Node *expand(Node *n, u32 depth)
     /* not into names, parameters, types and fields */
     if (h && (strcmp(h, "rec") == 0 || strcmp(h, "ext") == 0 || strcmp(h, "sz") == 0))
         return n;
-    if (h && strcmp(h, "fn") == 0)
+    if (h && strcmp(h, "gpu") == 0)
+        from = 3;
+    else if (h && strcmp(h, "fn") == 0)
         from = n->n > 1 && n->kid[1]->k == N_LIST ? 2 : 3; /* (a lambda has no name) */
     else if (h && (strcmp(h, ":") == 0 || strcmp(h, ".") == 0)) {
         n->kid[1] = expand(n->kid[1], depth);

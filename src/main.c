@@ -62,7 +62,7 @@ static const char *const prelude[] = {
 
 static void usage(void)
 {
-    fprintf(stderr, "usage: ml [-c | -r | --sx | --ex | --ir] [-o out] [-O0|-O1|-O2] file.ml [args for -r]\n");
+    fprintf(stderr, "usage: ml [-c | -r | --sx | --ex | --ir] [-o out] [--ptx file.ptx] [-O0|-O1|-O2] file.ml [args for -r]\n");
     exit(2);
 }
 
@@ -77,7 +77,7 @@ static int run(const char *cmd)
 int main(int argc, char **argv)
 {
     const char *in = 0, *out = 0, *mcc = getenv("ML_MCC");
-    int compile_only = 0, sx = 0, dump_ir = 0, run_it = 0, i, k;
+    int compile_only = 0, sx = 0, dump_ir = 0, run_it = 0, gpu = 0, i, k;
     size_t len;
     u8 *text;
     Node *pre, *top, *all;
@@ -99,6 +99,8 @@ int main(int argc, char **argv)
             sx = 2;
         else if (strcmp(a, "--ir") == 0)
             dump_ir = 1;
+        else if (strcmp(a, "--ptx") == 0 && i + 1 < argc)
+            opt_ptx_out = argv[++i]; /* the kernels' PTX, as text */
         else if (strcmp(a, "-o") == 0 && i + 1 < argc)
             out = argv[++i];
         else if (strcmp(a, "-O0") == 0)
@@ -159,7 +161,7 @@ int main(int argc, char **argv)
         return 1;
     }
     o = obj_new(in);
-    gen_program(all, o, dump_ir);
+    gpu = gen_program(all, o, dump_ir);
     if (dump_ir)
         return 0;
     memset(&b, 0, sizeof b);
@@ -186,14 +188,27 @@ int main(int argc, char **argv)
     sprintf(obj_path, "%s.ml%d.o", out ? out : in, os_getpid());
     os_write_file(obj_path, b.p, b.len, 0);
     {
-        size_t n = strlen(mcc) + strlen(obj_path) * 2 + 64;
+        size_t n = strlen(mcc) * 2 + strlen(obj_path) * 2 + 160;
         char *exe = 0;
         if (run_it) {
             exe = (char *)xmalloc(strlen(obj_path) + 8);
             sprintf(exe, "%s.exe", obj_path);
         }
         cmd = (char *)xmalloc(n + (exe ? strlen(exe) : strlen(out)));
-        sprintf(cmd, "'%s' '%s' -o '%s' -lm", mcc, obj_path, exe ? exe : out);
+        if (gpu) {
+            /* kernels: the CUDA run time of mcc (mcuda), from beside mcc, with mcc's own C library */
+            char *dir = (char *)xmalloc(strlen(mcc) + 1), *sl;
+            strcpy(dir, mcc);
+            sl = strrchr(dir, '/');
+            if (sl)
+                *sl = 0;
+            else
+                strcpy(dir, ".");
+            sprintf(cmd, "'%s' --target=x86_64-linux-gnu -mno-glibc '%s' -o '%s' -L'%s/linux-x64/cuda/lib' -lcudart -lm", mcc,
+                    obj_path, exe ? exe : out, dir);
+            free(dir);
+        } else
+            sprintf(cmd, "'%s' '%s' -o '%s' -lm", mcc, obj_path, exe ? exe : out);
         k = run(cmd);
         remove(obj_path);
         if (k != 0) {

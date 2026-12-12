@@ -6,6 +6,7 @@ abstraction, with Python-like surface syntax over s-expressions.
 
 ## Build, test
     make MICROC=<microc checkout with mcc built>   # default ../microc
+    (in microc: make && make x64 && sh mkcuda.sh build/stage0/mcc build/stage0   # the CUDA run time the gpu tests link)
     make test MICROC=...                           # tests/run.sh: outputs, --sx round trip, error messages
 - A new test: tests/NAME.ml; the first run writes tests/NAME.out, which must then be checked by hand.
 - An error test: tests/err/NAME.ml, first line `# expect: TEXT`.
@@ -15,4 +16,6 @@ abstraction, with Python-like surface syntax over s-expressions.
 - `ml --sx` must read back to itself for every program: the canonical form is plain s-expressions.
 - Fix what mcc gets wrong in microc, not around it here.
 - Names that clash with mcc's (it is linked in whole): ty_int was one; prefix ours if the link complains.
+- Kernels: gen.c gen_device stashes every function's IR, then does what mcc's parse.c ptx_one does. Device atomics
+  and barriers are inline PTX (our own asm_stmts table), as mcc's CUDA headers write them.
 - Commits end with the session's Co-Authored-By / Claude-Session lines.

@@ -301,7 +301,11 @@ static Var *var_new(Var **list, u32 name, Ty *t)
     return v;
 }
 
-static const char *const keywords[] = {"fn", "ext", "do", "?", "@", "^", "br", "co", "pr", "sz", "rec", "mac", 0};
+static const char *const keywords[] = {"fn", "ext", "do", "?", "@", "^", "br", "co", "pr", "sz", "rec", "mac", "gpu", "go", "sync",
+                                       "xadd", "gm", "sh", 0};
+
+/* in a kernel: threadIdx, blockIdx, blockDim, gridDim (x y z each), and i = blockIdx * blockDim + threadIdx */
+static const char *const specials[] = {"tx", "ty", "tz", "bx", "by", "bz", "dx", "dy", "dz", "gx", "gy", "gz", "ix", "iy", "iz", 0};
 
 static int is_keyword(u32 sym)
 {
@@ -433,6 +437,8 @@ static Ty *chk_call(Cx *c, Node *n)
 {
     Fn *f = fn_find(n->kid[0]->sym);
     u32 k;
+    if (f && f->kernel)
+        ml_error(n, "'%s' is a kernel: go %s grid block args...", intern_str(f->name), intern_str(f->name));
     if (!f) {
         /* a function of C's not declared: it takes what it is given and returns an int, as in C89 */
         f = (Fn *)xmalloc(sizeof(Fn));
@@ -612,8 +618,66 @@ static Ty *chk_list(Cx *c, Node *n)
         }
         return set(n, fn_type(n->fn), 0);
     }
-    if (strcmp(h, "fn") == 0 || strcmp(h, "ext") == 0)
+    if (strcmp(h, "fn") == 0 || strcmp(h, "ext") == 0 || strcmp(h, "gpu") == 0)
         ml_error(n, "'%s' belongs at the top level", h);
+    if (strcmp(h, "sync") == 0 && na == 0) /* a kernel: the threads of the block wait for each other; the host: for the device */
+        return set(n, t_void, 0);
+    if (strcmp(h, "go") == 0) {
+        /* go k grid block args...: a launch of grid blocks of block threads each */
+        Fn *f = na >= 3 && n->kid[1]->k == N_SYM ? fn_find(n->kid[1]->sym) : 0;
+        if (!f || !f->kernel)
+            ml_error(n, "go kernel grid block args...");
+        if (c->fn && c->fn->kernel)
+            ml_error(n, "a kernel launches no kernels");
+        n->kid[1]->fn = f;
+        set(n->kid[1], t_void, 0);
+        if (na - 3 != f->nparams)
+            ml_error(n, "'%s' takes %lu arguments, not %lu", intern_str(f->name), (unsigned long)f->nparams, (unsigned long)(na - 3));
+        for (k = 2; k < n->n; k++) {
+            chk(c, n->kid[k]);
+            if (k < 4)
+                need_int(n->kid[k]);
+            else
+                can_assign(n->kid[k], f->pty[k - 4], n->kid[k]->ty);
+        }
+        return set(n, t_void, 0);
+    }
+    if (strcmp(h, "xadd") == 0 && na == 2) {
+        /* xadd p v: *p += v at once for every thread; the value *p had */
+        Ty *t = chk(c, n->kid[1]);
+        if (t->k == K_ARR)
+            t = ty_ptr(t->b);
+        if (t->k != K_PTR || !ty_isint(t->b) || t->b->sz < 4)
+            ml_error(n, "xadd p v: p points to a 32- or 64-bit integer, not %s", tyname(t));
+        chk(c, n->kid[2]);
+        need_int(n->kid[2]);
+        return set(n, t->b, 0);
+    }
+    if (strcmp(h, "sh") == 0 && na == 1 && head(n->kid[1]) && strcmp(head(n->kid[1]), ":") == 0 && n->kid[1]->n == 3 &&
+        n->kid[1]->kid[1]->k == N_SYM) {
+        /* sh x:T: shared by the threads of a block */
+        Node *d = n->kid[1], *x = d->kid[1];
+        Ty *t = ml_type(d->kid[2]);
+        if (!c->fn || !c->fn->kernel)
+            ml_error(n, "shared memory (sh) belongs to a kernel");
+        if (!d->var) {
+            if (var_find(c->fn, x->sym))
+                ml_error(x, "'%s' is defined twice", intern_str(x->sym));
+            d->var = var_new(&c->fn->vars, x->sym, t);
+            d->var->shared = 1;
+            d->var->global = 1;
+        }
+        x->var = d->var;
+        set(x, t, 0);
+        set(d, t_void, 0);
+        return set(n, t_void, 0);
+    }
+    if (strcmp(h, "gm") == 0 && na == 1) {
+        /* gm n: n bytes the host and the device share (cudaMallocManaged) */
+        chk(c, n->kid[1]);
+        need_int(n->kid[1]);
+        return set(n, ty_ptr(t_u8), 0);
+    }
     if (strcmp(h, ".") == 0 && na == 2 && n->kid[2]->k == N_SYM) {
         /* r.x, and p.x through a pointer to a record */
         Ty *t = chk(c, n->kid[1]), *ft;
@@ -861,7 +925,7 @@ static Ty *chk(Cx *c, Node *n)
         Fn *f0 = var_find(c->fn, n->sym) ? 0 : fn_find(n->sym);
         /* a bare br, co, ^, pr, or name of a function of no parameters, is a call of it: hi is hi() */
         if (strcmp(s, "br") == 0 || strcmp(s, "co") == 0 || strcmp(s, "^") == 0 || strcmp(s, "pr") == 0 ||
-            (f0 && f0->nparams == 0)) {
+            strcmp(s, "sync") == 0 || (f0 && f0->nparams == 0 && !f0->kernel)) {
             Node *l = node_list(n->line, n->col);
             Ty *t;
             node_add(l, node_sym(s, n->line, n->col));
@@ -870,7 +934,17 @@ static Ty *chk(Cx *c, Node *n)
             return t;
         }
         n->var = var_find(c->fn, n->sym);
+        if (!n->var && !fn_find(n->sym) && c->fn && c->fn->kernel) {
+            u32 k;
+            for (k = 0; specials[k]; k++)
+                if (strcmp(s, specials[k]) == 0) {
+                    n->i = k + 1;
+                    return set(n, t_i32, 0);
+                }
+        }
         if (!n->var) {
+            if (fn_find(n->sym) && fn_find(n->sym)->kernel)
+                ml_error(n, "'%s' is a kernel: go %s grid block args...", s, s);
             if (fn_find(n->sym)) { /* f: its address */
                 n->fn = fn_find(n->sym);
                 return set(n, fn_type(n->fn), 0);
@@ -1055,11 +1129,11 @@ void check_program(Node *top)
     for (k = 0; k < top->n; k++) {
         Node *n = top->kid[k];
         const char *h = head(n);
-        if (h && strcmp(h, "fn") == 0) {
+        if (h && (strcmp(h, "fn") == 0 || strcmp(h, "gpu") == 0)) {
             Ty *rt;
-            u32 name;
+            u32 name, j;
             if (n->n < 3 || n->kid[2]->k != N_LIST)
-                ml_error(n, "(fn name (params) body...)");
+                ml_error(n, "(%s name (params) body...)", h);
             name = decl_name(n->kid[1], &rt, 0);
             if (is_keyword(name))
                 ml_error(n->kid[1], "'%s' is a keyword", intern_str(name));
@@ -1070,6 +1144,16 @@ void check_program(Node *top)
             declare_params(f, n->kid[2], 0, 0);
             if (f->variadic)
                 ml_error(n, "functions of microlang do not take '...' yet");
+            if (h[0] == 'g') {
+                if (rt && rt->k != K_VOID)
+                    ml_error(n->kid[1], "a kernel returns nothing");
+                f->kernel = 1;
+                f->ret = t_void;
+                f->ret_said = 1;
+                for (j = 0; j < f->nparams; j++)
+                    if (f->pty[j]->k == K_REC)
+                        ml_error(n->kid[2]->kid[j], "a kernel takes numbers and pointers, not %s", tyname(f->pty[j]));
+            }
         } else if (h && strcmp(h, "ext") == 0) {
             Ty *rt;
             u32 name;

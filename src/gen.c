@@ -11,6 +11,8 @@ static Obj *O;
 static Func *F;
 static Fn *cur;
 static u32 brk_blk, cont_blk;
+static int gpu_used; /* the program calls the CUDA run time */
+static int dev_gen;  /* the IR being made is for the device */
 static u32 sret; /* a function returning a record: the address it is to be written to, its hidden first parameter */
 
 static int ity(Ty *t)
@@ -143,6 +145,12 @@ static u32 var_addr(Var *v)
 }
 
 static u32 gen(Node *n);
+static u32 gen_special(u32 k);
+static u32 csym(const char *name);
+static u32 gen_barrier(void);
+static void gen_launch(Node *n);
+static u32 gen_xadd(Node *n);
+static u32 gen_gm(Node *n);
 
 /* the address of an assignable place; its type */
 static u32 lv_addr(Node *n, Ty **t)
@@ -675,6 +683,25 @@ static u32 gen_list(Node *n)
         gen_pr(n);
         return 0;
     }
+    if (is(h, "sync") && na == 0) {
+        if (dev_gen)
+            gen_barrier();
+        else {
+            ir_call(F, IT_I32, ir_addr(F, csym("cudaDeviceSynchronize"), 0), 0, 0, 0xffffffffU, 0);
+            gpu_used = 1;
+        }
+        return 0;
+    }
+    if (is(h, "go")) {
+        gen_launch(n);
+        return 0;
+    }
+    if (is(h, "xadd") && na == 2)
+        return gen_xadd(n);
+    if (is(h, "gm") && na == 1)
+        return gen_gm(n);
+    if (is(h, "sh"))
+        return 0;
     if (is(h, ":") && na == 2) {
         if (n->var) { /* x:T declares x, zero */
             clear(var_addr(n->var), n->var->ty);
@@ -773,6 +800,139 @@ static u32 gen_list(Node *n)
 
 static u64 sz_of(Node *n);
 
+static u32 csym(const char *name)
+{
+    return obj_named_sym(O, intern_cstr(name));
+}
+
+/* threadIdx, blockIdx, blockDim, gridDim are objects of three u32 that the PTX back end knows by their names */
+static u32 gen_special(u32 k)
+{
+    static const char *const obj[] = {"threadIdx", "blockIdx", "blockDim", "gridDim"};
+    if (k >= 12) { /* ix: blockIdx.x * blockDim.x + threadIdx.x */
+        u32 a = k - 12;
+        return ir_ins(F, OP_ADD, IT_I32, ir_ins(F, OP_MUL, IT_I32, gen_special(3 + a), gen_special(6 + a)), gen_special(a));
+    }
+    return ir_load(F, IT_I32, M_32, ir_addr(F, csym(obj[k / 3]), (k % 3) * 4));
+}
+
+/* inline assembly of the device (the asm statements' table is ours: mcc's parser does not run) */
+static u32 nasm;
+
+static u32 asm_new(const char *tmpl, const AsmOp *ops, u32 nops)
+{
+    AsmStmt *st;
+    asm_stmts = (AsmStmt *)xrealloc(asm_stmts, (nasm + 1) * sizeof(AsmStmt));
+    st = &asm_stmts[nasm];
+    memset(st, 0, sizeof *st);
+    st->tmpl = (char *)xmalloc(strlen(tmpl) + 1);
+    strcpy(st->tmpl, tmpl);
+    st->ops = (AsmOp *)xmalloc((nops + 1) * sizeof(AsmOp));
+    memcpy(st->ops, ops, nops * sizeof(AsmOp));
+    st->nops = nops;
+    st->dev = 1;
+    return nasm++;
+}
+
+/* bar.sync 0 */
+static u32 gen_barrier(void)
+{
+    static u32 idx = 0xffffffffU;
+    if (idx == 0xffffffffU)
+        idx = asm_new("bar.sync 0;", 0, 0);
+    return ir_call(F, IT_VOID, ir_const(F, IT_I64, idx), 0, 0, 0, IF_ASM);
+}
+
+/* atom.add.uN old, [p], v: what CUDA's atomicAdd is */
+static u32 dev_atom_add(u32 p, u32 v, int wide)
+{
+    static u32 idx[2] = {0xffffffffU, 0xffffffffU};
+    u32 a[2], call, out;
+    if (idx[wide] == 0xffffffffU) {
+        AsmOp ops[3];
+        int k;
+        memset(ops, 0, sizeof ops);
+        for (k = 0; k < 3; k++) {
+            ops[k].kind = 'r';
+            ops[k].reg = -1;
+            ops[k].tied = -1;
+            ops[k].ty = (u8)(k == 1 || wide ? IT_I64 : IT_I32);
+            ops[k].cls = (u8)(k == 1 || wide ? 'l' : 'r');
+        }
+        ops[0].out = 1;
+        idx[wide] = asm_new(wide ? "atom.add.u64 %0, [%1], %2;" : "atom.add.u32 %0, [%1], %2;", ops, 3);
+    }
+    a[0] = p;
+    a[1] = v;
+    call = ir_call(F, IT_VOID, ir_const(F, IT_I64, idx[wide]), a, 2, 2, IF_ASM);
+    out = ir_raw(F, OP_ASMOUT, wide ? IT_I64 : IT_I32, call, 0);
+    ir_append(F, F->cur, out);
+    return out;
+}
+
+/* a dim3 of n, 1, 1 */
+static u32 dim3(Node *n)
+{
+    u32 a = ir_slot_addr(F, ir_new_slot(F, 12, 4), 0);
+    store(a, t_u32, conv(gen(n), n->ty, t_u32));
+    store(ir_ins(F, OP_ADD, IT_I64, a, ir_const(F, IT_I64, 4)), t_u32, ir_const(F, IT_I32, 1));
+    store(ir_ins(F, OP_ADD, IT_I64, a, ir_const(F, IT_I64, 8)), t_u32, ir_const(F, IT_I32, 1));
+    return a;
+}
+
+/* go k grid block args...: __mcuda_launch(module, "k", grid, block, 0, 0, the address of each argument) */
+static void gen_launch(Node *n)
+{
+    Fn *f = n->kid[1]->fn;
+    u32 na = n->n - 4, k, la[7], arr = ir_slot_addr(F, ir_new_slot(F, 8 * (na ? na : 1), 8), 0);
+    Node sn;
+    for (k = 0; k < na; k++) {
+        Node *a = n->kid[4 + k];
+        Ty *t = f->pty[k];
+        u32 cell = ir_slot_addr(F, ir_new_slot(F, 8, 8), 0);
+        store(cell, t, conv(gen(a), node_aty(a), t));
+        ir_store(F, M_64, ir_ins(F, OP_ADD, IT_I64, arr, ir_const(F, IT_I64, 8 * k)), cell);
+    }
+    memset(&sn, 0, sizeof sn);
+    sn.s = (char *)intern_str(f->name);
+    sn.n = (u32)strlen(sn.s);
+    la[0] = ir_addr(F, ptx_module(O), 0);
+    la[1] = ir_addr(F, str_sym(&sn), 0);
+    la[2] = dim3(n->kid[2]);
+    la[3] = dim3(n->kid[3]);
+    la[4] = ir_const(F, IT_I64, 0);
+    la[5] = ir_const(F, IT_I64, 0);
+    la[6] = arr;
+    ir_call(F, IT_I32, ir_addr(F, csym("__mcuda_launch"), 0), la, 7, 0xffffffffU, 0);
+    gpu_used = 1;
+}
+
+static u32 gen_xadd(Node *n)
+{
+    Ty *t = n->ty;
+    u32 lg = t->sz == 4 ? 2 : 3, a[2];
+    a[0] = gen(n->kid[1]);
+    a[1] = conv(gen(n->kid[2]), n->kid[2]->ty, t);
+    if (dev_gen)
+        return dev_atom_add(a[0], a[1], lg == 3);
+    return ir_call(F, lg == 3 ? IT_I64 : IT_I32, ir_const(F, IT_I64, (u64)ATOM_ADD | lg << 8), a, 2, 2, IF_ATOMIC);
+}
+
+static u32 gen_gm(Node *n)
+{
+    u32 p = ir_slot_addr(F, ir_new_slot(F, 8, 8), 0), a[3];
+    a[0] = p;
+    a[1] = conv(gen(n->kid[1]), n->kid[1]->ty, t_u64);
+    a[2] = ir_const(F, IT_I32, 1);
+    ir_call(F, IT_I32, ir_addr(F, csym("cudaMallocManaged"), 0), a, 3, 0xffffffffU, 0);
+    gpu_used = 1;
+    a[2] = a[1]; /* (cleared, as calloc's) */
+    a[0] = ir_load(F, IT_I64, M_64, p);
+    a[1] = ir_const(F, IT_I32, 0);
+    ir_call(F, IT_I64, ir_addr(F, fn_sym(libc_fn("memset")), 0), a, 3, 0xffffffffU, 0);
+    return ir_load(F, IT_I64, M_64, p);
+}
+
 static u32 gen(Node *n)
 {
     if (!F->cur)
@@ -785,6 +945,8 @@ static u32 gen(Node *n)
     case N_STR:
         return ir_addr(F, str_sym(n), 0);
     case N_SYM:
+        if (!n->var && n->i) /* tx ... iz, in a kernel */
+            return gen_special((u32)n->i - 1);
         if (!n->var) /* a function: its address */
             return ir_addr(F, fn_sym(n->fn), 0);
         return load(var_addr(n->var), n->var->ty);
@@ -903,7 +1065,8 @@ static void gen_global(Var *v, Node *init)
 
 /* ---- functions ---- */
 
-static void gen_fn(Fn *f, int dump_ir)
+/* f's IR in F, as written: nothing optimised yet */
+static void gen_body(Fn *f)
 {
     Node *d = f->def;
     Var *v;
@@ -918,6 +1081,14 @@ static void gen_fn(Fn *f, int dump_ir)
     F->ret_ty = (u8)(f->ret->k == K_REC ? IT_VOID : ity(f->ret));
     sret = f->ret->k == K_REC ? ir_add_param(F, IT_I64) : 0;
     for (v = f->vars; v; v = v->next) {
+        if (v->shared) {
+            char nm[160];
+            u32 al = ty_align(v->ty);
+            sprintf(nm, "__ml_sh_%.60s_%.60s", intern_str(f->name), intern_str(v->name));
+            v->sym = csym(nm);
+            ptx_shared(v->sym, ty_size(v->ty), al < 16 ? 16 : al, 0);
+            continue;
+        }
         v->slot = new_slot(v->ty);
         if (v->param) {
             u32 p = ir_add_param(F, ity(v->ty));
@@ -944,6 +1115,11 @@ static void gen_fn(Fn *f, int dump_ir)
         else
             ir_ret(F, zero(f->ret));
     }
+}
+
+static void gen_fn(Fn *f, int dump_ir)
+{
+    gen_body(f);
     opt_run(F);
     if (dump_ir) {
         ir_dump(F);
@@ -953,13 +1129,71 @@ static void gen_fn(Fn *f, int dump_ir)
     O->syms[F->sym].size = O->sec[SEC_TEXT].len - O->syms[F->sym].value;
 }
 
-void gen_program(Node *top, Obj *o, int dump_ir)
+/* One function as PTX: optimised as device code (mcc's ptx_one, without what a launch is known to have in common) */
+static void ptx_fn(u32 sym, int entry)
+{
+    ptx_fact_mask = 0;
+    ptx_fact_sym = sym;
+    memset(ptx_fact, 0, sizeof ptx_fact);
+    opt_ntid = 0;
+    opt_kernel = entry;
+    func_realise(F, sym);
+    func_unstash(F, sym);
+    opt_finish(F);
+    opt_kernel = 0;
+    ptx_maxntid = 0;
+    ptx_cluster = 0;
+    ptx_maxnreg = 0;
+    opt_drop_assumes(F);
+    ptx_gen(F, O, entry);
+}
+
+/* the device's half: every function put aside as written; each kernel, and what it calls, made PTX, which goes into
+   the object as one module; on the host a kernel is only a name (a function that returns) */
+static void gen_device(void)
+{
+    Fn *f;
+    u32 k;
+    ptx_reset();
+    ptx_obj = O;
+    dev_gen = 1;
+    for (f = fns; f; f = f->next)
+        if (!f->ext) {
+            gen_body(f);
+            func_stash(F, 4 + 8);
+        }
+    dev_gen = 0;
+    for (f = fns; f; f = f->next)
+        if (f->kernel) {
+            ptx_fn(f->sym, 1);
+            ir_func_reset(F);
+            F->cur = ir_new_block(F);
+            F->sym = f->sym;
+            F->name = intern_str(f->name);
+            F->ret_ty = IT_VOID;
+            ir_ret(F, 0);
+            arm64_gen(F, O);
+            O->syms[F->sym].size = O->sec[SEC_TEXT].len - O->syms[F->sym].value;
+        }
+    while ((k = ptx_next_needed()) != 0) {
+        if (func_stashed(k - 1))
+            ptx_fn(k - 1, 0);
+        else
+            ptx_extern(k - 1);
+    }
+    ptx_finish(O);
+    inline_reset(); /* (the host's code is its own: none of the device's bodies go in line there) */
+}
+
+int gen_program(Node *top, Obj *o, int dump_ir)
 {
     u32 k;
     Fn *f;
+    int kernels = 0;
     O = o;
     F = ir_func_new();
     inline_reset();
+    gpu_used = 0;
     for (k = 0; k < top->n; k++) {
         Node *n = top->kid[k];
         const char *h = head(n);
@@ -967,6 +1201,11 @@ void gen_program(Node *top, Obj *o, int dump_ir)
             gen_global(n->var, is(h, "=") ? n->kid[2] : 0);
     }
     for (f = fns; f; f = f->next)
-        if (!f->ext)
+        kernels |= f->kernel;
+    if (kernels && !dump_ir)
+        gen_device();
+    for (f = fns; f; f = f->next)
+        if (!f->ext && !f->kernel)
             gen_fn(f, dump_ir);
+    return kernels || gpu_used;
 }

@@ -794,11 +794,13 @@ static Node *convert(Line *L, int top, Node **tail)
                 return fn;
             }
             if (eq > 1 || !rhs || !const_expr(rhs)) {
+                /* gpu name params = body: a kernel, (gpu name (params) body...) */
+                u32 g = is_sym(L->it.v[0], "gpu") && eq >= 2;
                 fn = node_list(L->line, L->col);
-                node_add(fn, node_sym("fn", L->line, L->col));
-                node_add(fn, L->it.v[0]);
+                node_add(fn, node_sym(g ? "gpu" : "fn", L->line, L->col));
+                node_add(fn, L->it.v[g]);
                 params = node_list(L->line, L->col);
-                for (j = 1; j < eq; j++)
+                for (j = 1 + g; j < eq; j++)
                     node_add(params, L->it.v[j]);
                 node_add(fn, params);
                 if (rhs)
