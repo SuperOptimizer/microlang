@@ -24,14 +24,15 @@ typedef struct Ty {
     u32 align;
     u8 done; /* its fields are known */
     u8 slice; /* a slice []T: the record {p:*T n:i64}, b is T */
-    u8 clo;   /* a closure: the record {f:*u8 e:*u8}, its code and the addresses of what it captured; b its fn type */
+    u8 lam;   /* a lambda's own type: the record {e:*u8}, the addresses of what it captured; lamfn its template */
+    struct Fn *lamfn;
 } Ty;
 extern Ty *t_void, *t_i8, *t_i16, *t_i32, *t_i64, *t_u8, *t_u16, *t_u32, *t_u64, *t_f32, *t_f64;
 Ty *ty_ptr(Ty *b);
 Ty *ty_arr(Ty *b, u32 n);
 Ty *ty_fn(Ty *ret, Ty **params, u32 n);
 Ty *ty_slice(Ty *b);
-Ty *ty_clo(Ty *fnty);
+Ty *ty_lam(struct Fn *tf);
 Ty *node_aty(struct Node *n); /* a node's type, an array's own where the checker gave its first element's address */
 u64 ty_size(Ty *t);
 u32 ty_align(Ty *t);
@@ -119,7 +120,10 @@ struct Fn {
     Fn *inst;    /* generic: its other copies */
     Fn *inst_next;
     Fn *outer;   /* a lambda: the function it was written in */
-    u32 ncap;    /* a lambda: the variables around it it uses (a closure when not 0) */
+    u32 ncap;    /* a lambda's copy: how many variables around it it uses (it is given the env when not 0) */
+    Fn *of;      /* a copy of a generic function or lambda: the one it was made from */
+    Var **capv;  /* a lambda (the one written): the variables around it its copies use, in the order of its env */
+    u32 ncapv;
     u32 sym;     /* object symbol */
     Fn *next;
 };

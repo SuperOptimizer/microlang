@@ -151,12 +151,12 @@ no bounds checks.
 or `&f` is its address; anything of a function type can be called, `f(x)`. Function values convert to and from
 pointers and integers, so C's callbacks take them.
 
-**Lambdas.** `\x y: body` is `(fn (x y) body)`: a function with no name. One that uses only its parameters and
-the globals is a plain function's address. One that uses the variables of the function around it is a closure
-(`cl(fn(T...)R)`, its code and the addresses of those variables): it reads and writes them, by reference, while
-that function runs, so it suits what is passed down (map, fold, sort) and not what is kept. An untyped parameter
-takes a closure; a `fn(T...)R` parameter, being C's function pointer, does not. A lambda ends its line or its
-parenthesised group.
+**Lambdas.** `\x y: body` is `(fn (x y) body)`. Each lambda is a type of its own, and generic as a function is: a
+call of it is a direct call of its copy for the arguments' types (so `each f \x: t += x` adds `f32`s as `f32`s,
+and the call can be put in line). It sees the variables of the function around it, by reference, while that
+function runs: it suits what is passed down (map, fold, sort), not what is kept. Given where a function's address
+is wanted (`f:fn(i)i`, C's `qsort`), it is its copy for those parameters, and then it must use none of the
+variables around it. A lambda ends its line or its parenthesised group.
 
     map p:*i n f:fn(i)i = @ i 0..n: p[i] = f(p[i])
     map a 5 \x: x*x+1
@@ -186,6 +186,18 @@ compiled for the device too.
     ...
       go red (n+255)/256 256 p n out
       sync
+
+**The library.** `use std` (`lib/std.ml`, or `ML_LIB`): `each s f`, `map s f` (in place), `fold s acc f`, `sum`,
+`mn`, `mx`, `cnt s f`, `any s f`, `all s f`, `find s v` (an index or -1), `fill s v`, `iota`, `rev`, `sort`, and the
+macro `sw a b`. They take slices; an array given to an untyped parameter is a slice of all of it.
+
+    use std
+    main =
+      a:[8]i
+      iota a
+      map a \x: (x*5)%8
+      sort a
+      pr a sum(a) cnt(a \x: x > 3)
 
 **C.** `ext` declares any C function; `printf puts putchar getchar malloc calloc realloc free memcpy memset memcmp
 strlen strcmp atoi atol exit abs sqrt sin cos exp log pow fabs floor` are already declared, and a program's own
@@ -226,5 +238,5 @@ More are in `tests/`.
 
 ## Not there yet
 
-Closures that outlive the function that made them, macros that run code at compile time, arm64 targets, and debug
+Lambdas that outlive the function that made them, macros that run code at compile time, arm64 targets, and debug
 information.

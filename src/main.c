@@ -62,6 +62,11 @@ static const char *const prelude[] = {
 
 /* The top-level forms of the file at path into out, a file it uses (use name, use "path") in its place, each file
    once; a used file's name is taken from where the file that uses it is */
+#ifndef ML_LIB
+#define ML_LIB ""
+#endif
+static const char *lib; /* ML_LIB in the environment, or the lib/ of the tree ml was built in */
+
 static void load(const char *path, Node *at, Node *out)
 {
     u32 k, prev = ml_cur_file;
@@ -73,6 +78,18 @@ static void load(const char *path, Node *at, Node *out)
         if (strcmp(ml_files[k], path) == 0)
             return;
     text = (char *)os_read_file(path, &len);
+    if (!text && lib && *lib) {
+        /* use std: microlang's own library */
+        const char *base = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
+        char *lp = (char *)xmalloc(strlen(lib) + strlen(base) + 2);
+        sprintf(lp, "%s/%s", lib, base);
+        for (k = 1; k < ml_nfiles; k++)
+            if (strcmp(ml_files[k], lp) == 0)
+                return;
+        text = (char *)os_read_file(lp, &len);
+        if (text)
+            path = lp;
+    }
     if (!text) {
         if (at)
             ml_error(at, "cannot read %s", path);
@@ -185,6 +202,7 @@ int main(int argc, char **argv)
         buf_put(&b, prelude[k], strlen(prelude[k]));
         buf_u8(&b, '\n');
     }
+    lib = getenv("ML_LIB") ? getenv("ML_LIB") : ML_LIB;
     ml_files[0] = "<prelude>";
     ml_nfiles = 1;
     pre = ml_read((const char *)b.p, b.len);

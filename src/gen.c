@@ -62,6 +62,7 @@ static u32 norm(u32 v, Ty *t)
 }
 
 static u32 new_slot(Ty *t);
+static u32 fn_sym(Fn *f);
 static void store(u32 addr, Ty *t, u32 v);
 
 /* a slice made in a new slot: {p n} */
@@ -79,6 +80,15 @@ static u32 conv(u32 v, Ty *from, Ty *to)
     u64 c;
     if (to->slice && from->k == K_ARR) /* an array becomes a slice of all of it */
         return mk_slice(to, v, ir_const(F, IT_I64, from->n));
+    if (from->lam && to->k == K_FN) { /* a lambda's copy for to's parameters (the checker made it) */
+        Fn *g = from->lamfn;
+        if (to->nf && memcmp(g->pty, to->fty, to->nf * sizeof(Ty *)) != 0)
+            for (g = g->inst; g && memcmp(g->pty, to->fty, to->nf * sizeof(Ty *)) != 0; g = g->inst_next)
+                ;
+        if (!g)
+            die("internal: no copy of a lambda for %u parameters", to->nf);
+        return ir_addr(F, fn_sym(g), 0);
+    }
     from = decay(from);
     if (to->k == K_VOID)
         return 0;
@@ -638,11 +648,13 @@ static u32 gen_assign(Node *n)
 /* a call through a function's address */
 static u32 gen_icall(Node *n)
 {
-    Ty *ft = n->kid[0]->ty->clo ? n->kid[0]->ty->b : n->kid[0]->ty, *rt = ft->b;
+    Ty *ft = n->kid[0]->ty, *rt;
+    Fn *g = ft->lam ? n->fn : 0; /* a lambda: its copy for these arguments, called by name, given the env */
     u32 *args = (u32 *)xmalloc((n->n + 2) * sizeof(u32)), k, callee = gen(n->kid[0]), v, res = 0, *argv = args, env = 0;
-    if (n->kid[0]->ty->clo) { /* a closure: its code, given its env first */
-        env = ir_load(F, IT_I64, M_64, ir_ins(F, OP_ADD, IT_I64, callee, ir_const(F, IT_I64, 8)));
-        callee = ir_load(F, IT_I64, M_64, callee);
+    rt = g ? g->ret : ft->b;
+    if (g) {
+        env = g->ncap ? ir_load(F, IT_I64, M_64, callee) : 0;
+        callee = ir_addr(F, fn_sym(g), 0);
     }
     if (rt->k == K_REC) {
         res = ir_slot_addr(F, new_slot(rt), 0);
@@ -651,7 +663,7 @@ static u32 gen_icall(Node *n)
     if (env)
         *args++ = env;
     for (k = 1; k < n->n; k++)
-        args[k - 1] = conv(gen(n->kid[k]), node_aty(n->kid[k]), ft->fty[k - 1]);
+        args[k - 1] = conv(gen(n->kid[k]), node_aty(n->kid[k]), g ? g->pty[k - 1] : ft->fty[k - 1]);
     v = ir_call(F, rt->k == K_REC ? IT_VOID : ity(rt), callee, argv, n->n - 1 + (res != 0) + (env != 0), 0xffffffffU, 0);
     free(argv);
     return res ? res : v;
@@ -663,21 +675,18 @@ static u32 gen_list(Node *n)
     u32 na = n->n - 1, k, v;
     if (n->op == 2)
         return gen_icall(n);
-    if (is(h, "fn") && n->fn->ncap) {
-        /* a closure: {code, env}, env the addresses of the variables it captured, here and now */
+    if (is(h, "fn")) {
+        /* a lambda: {env}, env the addresses of the variables around it that its copies use, here and now */
         Fn *f = n->fn;
-        Var *cv;
-        u32 env = ir_slot_addr(F, ir_new_slot(F, 8 * f->ncap, 8), 0), clo = ir_slot_addr(F, new_slot(n->ty), 0);
-        for (cv = f->vars; cv; cv = cv->next)
-            if (cv->cap)
-                ir_store(F, M_64, cv->capi ? ir_ins(F, OP_ADD, IT_I64, env, ir_const(F, IT_I64, 8 * cv->capi)) : env,
-                         var_addr(cv->capof));
-        ir_store(F, M_64, clo, ir_addr(F, fn_sym(f), 0));
-        ir_store(F, M_64, ir_ins(F, OP_ADD, IT_I64, clo, ir_const(F, IT_I64, 8)), env);
-        return clo;
+        u32 lam = ir_slot_addr(F, ir_new_slot(F, 8, 8), 0), env = 0;
+        if (f->ncapv) {
+            env = ir_slot_addr(F, ir_new_slot(F, 8 * f->ncapv, 8), 0);
+            for (k = 0; k < f->ncapv; k++)
+                ir_store(F, M_64, k ? ir_ins(F, OP_ADD, IT_I64, env, ir_const(F, IT_I64, 8 * k)) : env, var_addr(f->capv[k]));
+        }
+        ir_store(F, M_64, lam, env ? env : ir_const(F, IT_I64, 0));
+        return lam;
     }
-    if (is(h, "fn")) /* a lambda: its address */
-        return ir_addr(F, fn_sym(n->fn), 0);
     if (is(h, "do")) {
         v = 0;
         for (k = 1; k < n->n; k++)

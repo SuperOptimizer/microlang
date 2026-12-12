@@ -8,7 +8,7 @@
 
 /* ---- types ---- */
 
-#define SCALAR(k, sz) {k, sz, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+#define SCALAR(k, sz) {k, sz, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 static Ty tv = SCALAR(K_VOID, 0), ti8 = SCALAR(K_INT, 1), ti16 = SCALAR(K_INT, 2), ti32 = SCALAR(K_INT, 4),
           ti64 = SCALAR(K_INT, 8), tu8 = SCALAR(K_UINT, 1), tu16 = SCALAR(K_UINT, 2), tu32 = SCALAR(K_UINT, 4),
           tu64 = SCALAR(K_UINT, 8), tf32 = SCALAR(K_FLT, 4), tf64 = SCALAR(K_FLT, 8);
@@ -100,39 +100,28 @@ Ty *ty_slice(Ty *b)
     return t;
 }
 
-Ty *ty_clo(Ty *fnty)
+/* each lambda is a type of its own: a call of it is a call of its copy for the arguments' types */
+Ty *ty_lam(Fn *tf)
 {
-    Ty *t;
-    Buf nm;
-    for (t = derived; t; t = t->next)
-        if (t->clo && t->b == fnty)
-            return t;
-    t = (Ty *)xmalloc(sizeof(Ty));
+    Ty *t = (Ty *)xmalloc(sizeof(Ty));
+    char nm[64];
     memset(t, 0, sizeof *t);
     t->k = K_REC;
-    t->clo = 1;
-    t->b = fnty;
+    t->lam = 1;
+    t->lamfn = tf;
     t->sz = 8;
-    t->nf = 2;
-    t->fname = (u32 *)xmalloc(2 * sizeof(u32));
-    t->fty = (Ty **)xmalloc(2 * sizeof(Ty *));
-    t->foff = (u64 *)xmalloc(2 * sizeof(u64));
-    t->fname[0] = intern_cstr("f");
-    t->fname[1] = intern_cstr("e");
-    t->fty[0] = t->fty[1] = ty_ptr(t_u8);
+    t->nf = 1;
+    t->fname = (u32 *)xmalloc(sizeof(u32));
+    t->fty = (Ty **)xmalloc(sizeof(Ty *));
+    t->foff = (u64 *)xmalloc(sizeof(u64));
+    t->fname[0] = intern_cstr("e");
+    t->fty[0] = ty_ptr(t_u8);
     t->foff[0] = 0;
-    t->foff[1] = 8;
-    t->size = 16;
+    t->size = 8;
     t->align = 8;
     t->done = 1;
-    memset(&nm, 0, sizeof nm);
-    buf_put(&nm, "cl(", 3);
-    ty_str(fnty, &nm);
-    buf_put(&nm, ")", 2);
-    t->name = intern_cstr((char *)nm.p);
-    buf_free(&nm);
-    t->next = derived;
-    derived = t;
+    sprintf(nm, "lam%lu_%lu", (unsigned long)tf->def->line, (unsigned long)tf->def->col);
+    t->name = intern_cstr(nm);
     return t;
 }
 
@@ -314,10 +303,21 @@ static Var *lookup(Fn *f, u32 name)
     ov = lookup(f->outer, name);
     if (!ov || ov->global)
         return ov;
-    v = var_new(&f->vars, name, ov->ty);
-    v->cap = 1;
-    v->capof = ov;
-    v->capi = f->ncap++;
+    {
+        Fn *tf = f->of ? f->of : f; /* (the env is the lambda's, as written: one for all its copies) */
+        u32 k;
+        for (k = 0; k < tf->ncapv && tf->capv[k] != ov; k++)
+            ;
+        if (k == tf->ncapv) {
+            tf->capv = (Var **)xrealloc(tf->capv, (k + 1) * sizeof(Var *));
+            tf->capv[tf->ncapv++] = ov;
+        }
+        v = var_new(&f->vars, name, ov->ty);
+        v->cap = 1;
+        v->capof = ov;
+        v->capi = k;
+        f->ncap++;
+    }
     return v;
 }
 
@@ -429,13 +429,27 @@ Ty *node_aty(Node *n)
     return n->ty;
 }
 
+static Fn *instance_of(Fn *f, Ty **ts, Node *at);
+static Ty *fn_ret(Fn *f);
+
 static void can_assign(Node *at, Ty *to, Ty *from)
 {
     if (to->slice && from == at->ty)
         from = node_aty(at);
-    if (from->clo && to->k == K_FN)
-        ml_error(at, "a lambda that uses the variables around it is a closure, %s, not a function's address %s: give it to an "
-                     "untyped parameter", tyname(from), tyname(to));
+    if (from->lam && to->k == K_FN) {
+        /* a lambda where a function's address is wanted: its copy for those parameters, which must capture nothing */
+        Fn *g;
+        if (to->nf != from->lamfn->nparams)
+            ml_error(at, "this lambda takes %lu parameters, %s %lu", (unsigned long)from->lamfn->nparams, tyname(to),
+                     (unsigned long)to->nf);
+        g = instance_of(from->lamfn, to->fty, at);
+        if (fn_ret(g) != to->b && to->b->k != K_VOID)
+            ml_error(at, "this lambda gives %s, %s wants %s", tyname(fn_ret(g)), tyname(to), tyname(to->b));
+        if (g->ncap)
+            ml_error(at, "a lambda that uses the variables around it is not a function's address (%s): give it to an untyped "
+                         "parameter", tyname(to));
+        return;
+    }
     if (to->k == K_ARR)
         ml_error(at, "an array cannot be assigned");
     if (from->k == K_VOID)
@@ -522,24 +536,17 @@ static void ty_mangle(Ty *t, Buf *b)
 
 /* The copy of the generic f for the types of the arguments of the call n: f itself when every untyped parameter
    gets an i64, else one made (once) from f's definition as written, with those types, named f__T1_T2 */
-static Fn *instance(Fn *f, Node *n)
+/* The copy of the generic f for the parameters' types ts: f itself when they are its own, else one made (once)
+   from f's definition as written, with those types, named f__T1_T2 */
+static Fn *instance_of(Fn *f, Ty **ts, Node *at)
 {
-    Ty *ts[64];
     Fn *g;
     u32 k;
     int same = 1;
     Buf nm;
     Node *d;
-    for (k = 0; k < f->nparams; k++) {
-        Node *a = n->kid[k + 1];
-        ts[k] = f->pty[k];
-        if (k < 64 && (f->untyped >> k & 1)) {
-            ts[k] = a->lit ? (a->ty->k == K_FLT ? t_f64 : t_i64) : a->ty;
-            if (ts[k]->k == K_VOID)
-                ml_error(a, "this has no value");
-        }
+    for (k = 0; k < f->nparams; k++)
         same &= ts[k] == f->pty[k];
-    }
     if (same) {
         f->used = 1;
         return f;
@@ -556,11 +563,14 @@ static Fn *instance(Fn *f, Node *n)
     }
     buf_u8(&nm, 0);
     d = node_copy(f->def);
-    g = fn_add(intern_cstr((char *)nm.p), n);
+    g = fn_add(intern_cstr((char *)nm.p), at);
     buf_free(&nm);
     g->def = d;
     g->ret = f->ret_said ? f->ret : 0;
     g->ret_said = f->ret_said;
+    g->lambda = f->lambda;
+    g->outer = f->outer;
+    g->of = f;
     declare_params(g, d->kid[2], 0, 0);
     for (k = 0; k < f->nparams; k++) {
         Var *v;
@@ -572,6 +582,28 @@ static Fn *instance(Fn *f, Node *n)
     g->inst_next = f->inst;
     f->inst = g;
     return g;
+}
+
+/* ... for the arguments of the call n: an untyped parameter takes its argument's type (an untyped number: i64 or
+   f64; an array: a slice of all of it) */
+static Fn *instance(Fn *f, Node *n)
+{
+    Ty *ts[64];
+    u32 k;
+    if (f->nparams > 64)
+        ml_error(n, "a generic function of more than 64 parameters");
+    for (k = 0; k < f->nparams; k++) {
+        Node *a = n->kid[k + 1];
+        ts[k] = f->pty[k];
+        if (f->untyped >> k & 1) {
+            ts[k] = a->lit ? (a->ty->k == K_FLT ? t_f64 : t_i64) : a->ty;
+            if (node_aty(a)->k == K_ARR) /* an array: a slice of all of it, its length with it */
+                ts[k] = ty_slice(node_aty(a)->b);
+            if (ts[k]->k == K_VOID)
+                ml_error(a, "this has no value");
+        }
+    }
+    return instance_of(f, ts, n);
 }
 
 static Ty *chk_call(Cx *c, Node *n)
@@ -616,10 +648,24 @@ static Ty *chk_list(Cx *c, Node *n)
     {
         /* a call through a function's address: cb(x), s.f(x), table[i](x) */
         Var *v = n->kid[0]->k == N_SYM ? lookup(c->fn, n->kid[0]->sym) : 0;
-        if (!h || (v && (v->ty->k == K_FN || v->ty->clo))) {
+        if (!h || (v && (v->ty->k == K_FN || v->ty->lam))) {
             Ty *ft = chk(c, n->kid[0]);
-            if (ft->clo)
-                ft = ft->b;
+            if (ft->lam) { /* a lambda: its copy for these arguments, called as itself */
+                Fn *g;
+                if (na != ft->lamfn->nparams)
+                    ml_error(n, "this lambda takes %lu argument%s, not %lu", (unsigned long)ft->lamfn->nparams,
+                             ft->lamfn->nparams == 1 ? "" : "s", (unsigned long)na);
+                for (k = 1; k < n->n; k++) {
+                    chk(c, n->kid[k]);
+                    need_value(n->kid[k]);
+                }
+                g = instance(ft->lamfn, n);
+                for (k = 1; k < n->n; k++)
+                    can_assign(n->kid[k], g->pty[k - 1], n->kid[k]->ty);
+                n->fn = g;
+                n->op = 2;
+                return set(n, fn_ret(g), 0);
+            }
             if (ft->k != K_FN)
                 ml_error(n, "only a function or a function's address can be called, not %s", tyname(ft));
             if (na != ft->nf)
@@ -763,10 +809,13 @@ static Ty *chk_list(Cx *c, Node *n)
             f->lambda = 1;
             f->outer = c->fn;
             declare_params(f, n->kid[1], 0, 0);
+            for (k = 0; k < f->nparams && k < 64; k++) /* (its untyped parameters take the types it is called with) */
+                if (n->kid[1]->kid[k]->k == N_SYM)
+                    f->untyped |= (u64)1 << k;
             n->fn = f;
+            n->ty = ty_lam(f);
         }
-        fn_type(n->fn); /* (its body is checked now: what it captures is known after) */
-        return set(n, n->fn->ncap ? ty_clo(fn_type(n->fn)) : fn_type(n->fn), 0);
+        return n->ty;
     }
     if (strcmp(h, "fn") == 0 || strcmp(h, "ext") == 0 || strcmp(h, "gpu") == 0)
         ml_error(n, "'%s' belongs at the top level", h);

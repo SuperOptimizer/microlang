@@ -15,7 +15,7 @@ all: $(ML)
 
 $(ML): $(SRC) src/ml.h $(MCC_OBJ)
 	@[ -d "$(MICROC)/src" ] || { echo "MICROC=$(MICROC): no microc checkout there (make MICROC=path)"; exit 2; }
-	$(CC) $(CFLAGS) -I$(MICROC)/src -DML_MCC='"$(abspath $(MICROC))/build/stage0/mcc"' -o $@ $(SRC) $(MCC_OBJ)
+	$(CC) $(CFLAGS) -I$(MICROC)/src -DML_MCC='"$(abspath $(MICROC))/build/stage0/mcc"' -DML_LIB='"$(abspath lib)"' -o $@ $(SRC) $(MCC_OBJ)
 
 build/mcc/%.o: $(MICROC)/src/%.c $(wildcard $(MICROC)/src/*.h)
 	@mkdir -p build/mcc

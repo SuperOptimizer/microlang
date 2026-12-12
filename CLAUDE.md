@@ -18,4 +18,6 @@ abstraction, with Python-like surface syntax over s-expressions.
 - Names that clash with mcc's (it is linked in whole): ty_int was one; prefix ours if the link complains.
 - Kernels: gen.c gen_device stashes every function's IR, then does what mcc's parse.c ptx_one does. Device atomics
   and barriers are inline PTX (our own asm_stmts table), as mcc's CUDA headers write them.
+- Generic functions and lambdas: check.c instance_of makes a copy (node_copy of the definition) per set of
+  parameter types; a lambda's type is its own (Ty.lam), its env shared by its copies (Fn.capv).
 - Commits end with the session's Co-Authored-By / Claude-Session lines.
