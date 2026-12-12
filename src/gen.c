@@ -1147,6 +1147,7 @@ static void gen_global(Var *v, Node *init)
         al = 8;
     if (size >= 16)
         al = al < 8 ? 8 : al;
+    v->made = 1;
     v->sym = obj_named_sym(O, v->name);
     O->syms[v->sym].global = 1;
     if (!init) {
@@ -1348,7 +1349,7 @@ int gen_program(Node *top, Obj *o, int dump_ir)
             gen_global(n->var, is(h, "=") ? n->kid[2] : 0);
     }
     for (v = globals; v; v = v->next)
-        if (!v->sym) /* (a script's: made by gl, given its value by main) */
+        if (!v->made) /* (a script's: made by gl, given its value by main) */
             gen_global(v, 0);
     for (f = fns; f; f = f->next)
         kernels |= f->kernel;

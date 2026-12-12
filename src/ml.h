@@ -92,6 +92,7 @@ struct Var {
     u32 name;
     Ty *ty;
     u8 global, param;
+    u8 made;   /* generator: a global's storage is made */
     u8 cap;    /* a lambda's: a variable of the function around it, reached through the closure's env (capi) */
     u32 capi;
     Var *capof;
