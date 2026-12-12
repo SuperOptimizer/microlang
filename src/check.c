@@ -539,6 +539,9 @@ static int ew_of(Cx *c, Node *e);
 static Fn *ew_fn(Cx *c, Node *e);
 static int ew_ix(Node *e);
 static void map_decl(Cx *c, Node *l, Node *r);
+static Fn *outermost(Fn *f);
+static Var *made_var(Cx *c, u32 sym, Ty *t);
+static u32 gd_name[256], gd_file[256], ngd; /* the names gd made globals (when they are made), and their files */
 static Ty *ew_sty(Cx *c, Node *a);
 static Ty *fn_ret(Fn *f);
 static Fn *fn_add(u32 name, Node *at);
@@ -919,6 +922,12 @@ static Ty *chk_list(Cx *c, Node *n)
         if (na < 2)
             ml_error(n, "? needs a condition and a value");
         for (k = 1; k + 1 < n->n; k += 2) {
+            const char *ch = head(n->kid[k]);
+            if (k > 1 && ch && (strcmp(ch, "^") == 0 || strcmp(ch, "@") == 0 || strcmp(ch, "pr") == 0 ||
+                                (ch[0] && ch[strlen(ch) - 1] == '=' && strcmp(ch, "==") && strcmp(ch, "!=") &&
+                                 strcmp(ch, "<=") && strcmp(ch, ">="))))
+                ml_error(n->kid[k], "this is read as a condition (? c a c2 b ...): for a block of lines under '?', end its "
+                                    "line with ':'");
             chk(c, n->kid[k]);
             need_value(n->kid[k]);
             chk(c, n->kid[k + 1]);
@@ -1304,6 +1313,16 @@ static Ty *chk_list(Cx *c, Node *n)
     }
     if (strcmp(h, "..") == 0)
         ml_error(n, "a range belongs in a loop: @ i a..b");
+    if (strcmp(h, "gd") == 0 && na == 1 && n->kid[1]->k == N_SYM) {
+        /* gd d (a script's): d, when its first d[k] = v or push &d x makes it, is a global */
+        if (ngd < 256) {
+            gd_name[ngd] = n->kid[1]->sym;
+            gd_file[ngd++] = n->file;
+        }
+        n->n = 1;
+        n->kid[0] = node_sym("do", n->line, n->col);
+        return set(n, t_void, 0);
+    }
     if (strcmp(h, "gl") == 0 && na == 2) {
         /* gl name expr (a script's): name is a global, of expr's type, given expr here */
         Ty *t = 0;
@@ -1585,16 +1604,41 @@ static Ty *chk_list(Cx *c, Node *n)
         n->kid[1]->kid[1]->k == N_SYM && !lookup(c->fn, n->kid[1]->kid[1]->sym) && !fn_find(n->kid[1]->kid[1]->sym) &&
         !is_keyword(n->kid[1]->kid[1]->sym)) { /* push &s x, s a new name: s is made a []T, T x's type, empty */
         Node *x = n->kid[2];
-        Var *v;
         chk(c, x);
         need_value(x);
-        v = var_new(&c->fn->vars, n->kid[1]->kid[1]->sym,
-                    ty_slice(node_aty(x)->k == K_ARR ? ty_slice(node_aty(x)->b) : x->lit ? declared_type(x) : x->ty));
-        v->zero = 1;
+        made_var(c, n->kid[1]->kid[1]->sym,
+                 ty_slice(node_aty(x)->k == K_ARR ? ty_slice(node_aty(x)->b) : x->lit ? declared_type(x) : x->ty));
     }
     if (ew_fn(c, n) && ew_of(c, n)) /* f of each element */
         return elementwise(c, n, h, 0);
     return chk_call(c, n);
+}
+
+
+/* a new variable made by d[k] = v or push &d x: main's, or a global when gd said so */
+static Var *made_var(Cx *c, u32 sym, Ty *t)
+{
+    Fn *f = outermost(c->fn);
+    Var *v;
+    u32 k;
+    for (k = 0; k < ngd; k++)
+        if (gd_name[k] == sym && gd_file[k] == f->def->file) {
+            v = var_new(&globals, sym, t);
+            v->global = 1;
+            v->file = f->def->file;
+            return v;
+        }
+    v = var_new(&f->vars, sym, t);
+    v->zero = 1;
+    return v;
+}
+
+/* the function a lambda was written in (the one it was, of a copy), and so on out: where a name made in it lives */
+static Fn *outermost(Fn *f)
+{
+    while (f->lambda && (f->outer || (f->of && f->of->outer)))
+        f = f->outer ? f->outer : f->of->outer;
+    return f;
 }
 
 /* d[k] = v, d[k] += v ..., d a new name: d is made a map, [K]V of k's type and v's (a string's: a []u8), empty */
@@ -1602,7 +1646,6 @@ static void map_decl(Cx *c, Node *l, Node *r)
 {
     Node *d, *k;
     Ty *kt, *vt;
-    Var *v;
     if (!(head(l) && strcmp(head(l), "[]") == 0 && l->n == 3) || l->kid[1]->k != N_SYM)
         return;
     d = l->kid[1];
@@ -1617,8 +1660,7 @@ static void map_decl(Cx *c, Node *l, Node *r)
     vt = node_aty(r)->k == K_ARR ? ty_slice(node_aty(r)->b) : r->lit ? declared_type(r) : r->ty;
     if (kt->k == K_REC && !kt->slice)
         ml_error(k, "a map's key is a number, a pointer or a slice, not %s", tyname(kt));
-    v = var_new(&c->fn->vars, d->sym, ty_map(kt, vt));
-    v->zero = 1;
+    made_var(c, d->sym, ty_map(kt, vt));
 }
 
 /* ---- element-wise arithmetic of slices ----

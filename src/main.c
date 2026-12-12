@@ -145,6 +145,39 @@ static u32 decl_sym(Node *n)
     return 0;
 }
 
+/* d[k] op= v and push &d x make d (a map, a slice) where d is a new name: in a script, when a function uses d, it is
+   made a global, (gd d) said first */
+static u32 gd_seen[256], ngd;
+
+static void made_here(Node *body, Node *n, Node *fns_)
+{
+    u32 k, d = 0;
+    const char *h;
+    if (n->k != N_LIST || !n->n)
+        return;
+    h = n->kid[0]->k == N_SYM ? intern_str(n->kid[0]->sym) : "";
+    if (n->n == 3 && h[0] && h[strlen(h) - 1] == '=' && strcmp(h, "==") && strcmp(h, "!=") && strcmp(h, "<=") &&
+        strcmp(h, ">=") && n->kid[1]->k == N_LIST && n->kid[1]->n == 3 && is_sym(n->kid[1]->kid[0], "[]") &&
+        n->kid[1]->kid[1]->k == N_SYM)
+        d = n->kid[1]->kid[1]->sym;
+    if (n->n == 3 && strcmp(h, "push") == 0 && n->kid[1]->k == N_LIST && n->kid[1]->n == 2 && is_sym(n->kid[1]->kid[0], "&") &&
+        n->kid[1]->kid[1]->k == N_SYM)
+        d = n->kid[1]->kid[1]->sym;
+    if (d && uses_name(fns_, d)) {
+        for (k = 0; k < ngd && gd_seen[k] != d; k++)
+            ;
+        if (k == ngd && ngd < 256) {
+            Node *g = node_list(n->line, n->col);
+            gd_seen[ngd++] = d;
+            node_add(g, node_sym("gd", n->line, n->col));
+            node_add(g, node_sym(intern_str(d), n->line, n->col));
+            node_add(body, g);
+        }
+    }
+    for (k = 0; k < n->n; k++)
+        made_here(body, n->kid[k], fns_);
+}
+
 /* A file of statements is a script: without a main of its own, what is not a definition is main's body, in order.
    name = expr there is an assignment (not a function of no parameters), and name = constant and name:T are main's
    variables, unless a function of the file uses them (then they stay globals). */
@@ -185,6 +218,7 @@ static Node *script(Node *top)
             node_add(body, node_sym("main", n->line, n->col));
             node_add(body, node_list(n->line, n->col));
         }
+        made_here(body, st, fns_);
         node_add(body, st);
     }
     if (!body)

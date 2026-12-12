@@ -41,3 +41,6 @@ abstraction, with Python-like surface syntax over s-expressions.
   (glob_in, var_find) are of their file like functions; a library's symbols (file > 1) are name$file. gen_program
   makes only what main reaches.
 - check.c map_decl: `d[k] = v` / `op=` with d a new name declares d a map (Var.zero: gen_body clears it at entry).  `push &s x`, s a new name, declares s a []T the same way (chk_list, before chk_call).
+- made_var: such variables go to the outermost function (lambdas share it), or are globals after `(gd d)`, which
+  main.c script() puts before a top-level statement making d when a function uses d.
+- `?` whose condition (after the first) is an assignment, ^, @ or pr is an error: a block under `? c` missing its ':'.
