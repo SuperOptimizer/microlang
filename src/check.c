@@ -538,6 +538,8 @@ static Ty *elementwise(Cx *c, Node *n, const char *h, int inplace);
 static int ew_of(Cx *c, Node *e);
 static Fn *ew_fn(Cx *c, Node *e);
 static int ew_ix(Node *e);
+static int ew_form(Cx *c, Node *e);
+static Ty *ew_sum(Cx *c, Node *n);
 static void map_decl(Cx *c, Node *l, Node *r);
 static Fn *outermost(Fn *f);
 static Var *made_var(Cx *c, u32 sym, Ty *t);
@@ -1160,7 +1162,7 @@ static Ty *chk_list(Cx *c, Node *n)
     }
     if (strcmp(h, "sz") == 0 && na == 1) {
         /* sz(T), or sz(e): the bytes of e's type (e is not evaluated) */
-        if (is_type(n->kid[1]))
+        if (is_type(n->kid[1]) && !(n->kid[1]->k == N_SYM && lookup(c->fn, n->kid[1]->sym))) /* (a variable v: its size) */
             ml_type(n->kid[1]);
         else {
             Ty *t;
@@ -1625,6 +1627,12 @@ static Ty *chk_list(Cx *c, Node *n)
             made_var(c, d->sym, ty_map(kt, ty_slice(xt)));
         }
     }
+    if (strcmp(h, "sum") == 0 && na == 1 && fn_find(n->kid[0]->sym) && fn_find(n->kid[0]->sym)->file > 1 &&
+        !lookup(c->fn, n->kid[0]->sym) && ew_form(c, n->kid[1]) && ew_of(c, n->kid[1])) { /* sum(a*b): no slice made */
+        Ty *t = ew_sum(c, n);
+        if (t)
+            return t;
+    }
     if (ew_fn(c, n) && ew_of(c, n)) /* f of each element */
         return elementwise(c, n, h, 0);
     return chk_call(c, n);
@@ -1915,11 +1923,33 @@ static Ty *elementwise(Cx *c, Node *n, const char *h, int inplace)
         body = form(n, "=", form(n, "[]", ew_sym(n, "_r%u", k), ew_sym(n, "_i%u", k)), ew_elem(c, n, d, k, &len, &t, &lit));
         x = ew_sym(n, "_r%u", k);
     }
-    if (!inplace)
-        node_add(d, form(n, "=", ew_sym(n, "_r%u", k), form(n, "mk", ty_node(n, t), ew_sym(n, "_n%u", k))));
+    if (!inplace) {
+        Node *mk = form(n, "mk", ty_node(n, t), ew_sym(n, "_n%u", k));
+        mk->i = 1; /* (not cleared: every element is written) */
+        node_add(d, form(n, "=", ew_sym(n, "_r%u", k), mk));
+    }
     node_add(d, form(n, "@", ew_sym(n, "_i%u", k), form(n, "..", node_new(N_INT, n->line, n->col), ew_sym(n, "_n%u", k))));
     node_add(d->kid[d->n - 1], body);
     node_add(d, x);
+    *n = *d;
+    return chk(c, n);
+}
+
+/* sum(e), e element by element (std's sum): no slice made, the elements added as they come:
+     (do binds... (= _rK (: 0 T)) (@ _iK (.. 0 _nK) (+= _rK e_i)) _rK); 0 when e's elements are not numbers */
+static Ty *ew_sum(Cx *c, Node *n)
+{
+    Node *d = form(n, "do", 0, 0), *len = 0, *e;
+    Ty *t;
+    int lit;
+    u32 k = ew_count++;
+    e = ew_elem(c, n->kid[1], d, k, &len, &t, &lit);
+    if (!ty_isnum(t))
+        return 0;
+    node_add(d, form(n, "=", ew_sym(n, "_r%u", k), form(n, ":", node_new(N_INT, n->line, n->col), ty_node(n, lit ? declared_type(n->kid[1]) : t))));
+    node_add(d, form(n, "@", ew_sym(n, "_i%u", k), form(n, "..", node_new(N_INT, n->line, n->col), ew_sym(n, "_n%u", k))));
+    node_add(d->kid[d->n - 1], form(n, "+=", ew_sym(n, "_r%u", k), e));
+    node_add(d, ew_sym(n, "_r%u", k));
     *n = *d;
     return chk(c, n);
 }

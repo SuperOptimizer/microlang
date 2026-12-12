@@ -248,7 +248,8 @@ is called is compiled; a program's own definitions of its names are the program'
 matrices (slices of rows) `tp m` (transposed) and `mm a b` (the product), and the
 macro `sw a b`. They take slices; an array given to an untyped parameter is a slice of all of it. `push &s v` and
 `pop(&s)` grow and shrink a slice (start with `s:[]T`, or push to a new name: `@ w ws: push &ls w.n` makes `ls` a
-`[]i`; it is realloc'd at powers of two). `rdi`, `rdf` read a
+`[]i`), any slice of memory from malloc (`mk`, `tab`, `fm` ...; not of an array or a literal): when its block
+has no room it is made twice as long. `sum` of an element-wise expression makes no slice: `sum(a*b)` is one loop. `rdi`, `rdf` read a
 number from stdin, `rdl` a line as a new `[]u8`, `rda` all of stdin, `ls` its lines (`@ l ls: ...`); `eof` is 1
 once input ran out. Text is `[]u8`: `cs p` makes one of a C string, `sp s` splits it at blanks and `sc s c` at
 each `c` (slices of it), `pi s` and `pf s` read the number it begins with, `eq a b` and `cat a b` compare and join

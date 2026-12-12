@@ -70,10 +70,12 @@ mac sw a b =
   t_ = a
   a = b
   b = t_
-# growing: push &s v, for a slice s (start with s:[]T); its room is its length rounded up to a power of two
+# growing: push &s v, for a slice s of memory from malloc (mk, push, tab, fm ...; not an array's or a string's):
+# when its block (malloc_usable_size) has no room, the block is made twice as long
+ext malloc_usable_size:u64 p:*u8
 push p v =
   n = p.n
-  ? n & (n-1) == 0: p.p = realloc p.p (? n n*2 1)*sz(p.p[0])
+  ? !p.p || (n+1)*sz(p.p[0]) > malloc_usable_size(p.p): p.p = realloc p.p (? n n*2 4)*sz(p.p[0])
   p.p[n] = v
   p.n = n+1
 pop p =
@@ -194,15 +196,15 @@ lo s:[]u8 = mp(s \c: ? c >= 'A' && c <= 'Z' c+32 c)
 # (? 0: v = f(..) gives v f's type, calling nothing)
 tab n f =
   ? 0: v = f(0)
-  s = (&v)[0..0]
-  s.p = 0
-  @ i 0..n: push &s f(i)
+  s = (&v)[0..n]
+  s.p = malloc n*sz(v)
+  @ i 0..n: s[i] = f(i)
   s
 mp s f =
   ? 0: v = f(s[0])
-  r = (&v)[0..0]
-  r.p = 0
-  @ x s: push &r f(x)
+  r = (&v)[0..s.n]
+  r.p = malloc s.n*sz(v)
+  @ i 0..s.n: r[i] = f(s[i])
   r
 fl s f =
   r = s[0..0]

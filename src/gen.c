@@ -886,6 +886,10 @@ static u32 gen_list(Node *n)
         u32 a[2], cnt = conv(gen(n->kid[2]), n->kid[2]->ty, t_i64);
         a[0] = cnt;
         a[1] = ir_const(F, IT_I64, ty_size(n->ty->b));
+        if (n->i) { /* (an element-wise expression's: each element written, so malloc) */
+            a[0] = ir_ins(F, OP_MUL, IT_I64, cnt, a[1]);
+            return mk_slice(n->ty, ir_call(F, IT_I64, ir_addr(F, fn_sym(libc_fn("malloc")), 0), a, 1, 0xffffffffU, 0), cnt);
+        }
         return mk_slice(n->ty, ir_call(F, IT_I64, ir_addr(F, fn_sym(libc_fn("calloc")), 0), a, 2, 0xffffffffU, 0), cnt);
     }
     if (is(h, "sh"))
@@ -1304,7 +1308,7 @@ static u32 gen_node(Node *n)
 
 static u64 sz_of(Node *n)
 {
-    return ty_size(is_type(n->kid[1]) ? ml_type(n->kid[1]) : node_aty(n->kid[1]));
+    return ty_size(n->kid[1]->ty ? node_aty(n->kid[1]) : ml_type(n->kid[1])); /* (checked: an expression) */
 }
 
 /* a constant: integer bits or a double, for a global's initial value */
