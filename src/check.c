@@ -1686,7 +1686,9 @@ static Node *ew_whole(Node *a)
 
 static int ew_arg(Cx *c, Ty *P, Node *a)
 {
-    return ew_form(c, a) ? ew_of(c, a) && !P->slice : ew_sty(c, a) && ew_map(P, ew_sty(c, a));
+    if (ew_form(c, a) && ew_of(c, a))
+        return !P->slice;
+    return ew_sty(c, a) && ew_map(P, ew_sty(c, a));
 }
 
 /* whether e is an operation, or a call of a function of numbers, on slices (when checked) */
@@ -1696,7 +1698,7 @@ static int ew_of(Cx *c, Node *e)
     u32 k;
     if (ew_op(head(e)) && e->n >= 2) {
         for (k = 1; k < e->n; k++) /* (an operation within is looked into, not checked: checked, it would be made a slice) */
-            if (ew_form(c, e->kid[k]) ? ew_of(c, e->kid[k]) : chk(c, e->kid[k])->slice)
+            if ((ew_form(c, e->kid[k]) && ew_of(c, e->kid[k])) || chk(c, e->kid[k])->slice) /* (not element-wise: checked as it is) */
                 return 1;
         return 0;
     }
@@ -1704,7 +1706,7 @@ static int ew_of(Cx *c, Node *e)
         Node *i = e->kid[2];
         if (chk(c, e->kid[1])->map || node_aty(e->kid[1])->map)
             return 0;
-        return ew_form(c, i) ? ew_of(c, i) : ew_sty(c, i) && ty_isint(ew_sty(c, i)->b);
+        return (ew_form(c, i) && ew_of(c, i)) || (ew_sty(c, i) && ty_isint(ew_sty(c, i)->b));
     }
     if ((f = ew_fn(c, e)) != 0)
         for (k = 1; k < e->n; k++)
@@ -1721,6 +1723,20 @@ static Node *ew_bind(Cx *c, Node *e, Node *d)
     need_value(e);
     node_add(d, form(e, "=", s, e));
     return ew_sym(e, "_s%u", ew_count - 1);
+}
+
+/* a number, or a slice of them (of slices of them ...): rows of a matrix are slices */
+static int ew_num(Ty *t)
+{
+    return ty_isnum(t) || (t->slice && ew_num(t->b));
+}
+
+/* the type of a op b's elements: a slice's are its rows' made again (a shift: a's numbers) */
+static Ty *ew_unify(Ty *a, int la, Ty *b, int lb, int shift)
+{
+    if (a->slice || b->slice)
+        return ty_slice(ew_unify(a->slice ? a->b : a, a->slice ? 0 : la, b->slice ? b->b : b, b->slice ? 0 : lb, shift));
+    return shift ? a : ty_unify(a, la, b, lb);
 }
 
 /* e for element i (_iK): its leaves bound in d, the length in _nK (*len set once there is one); *t its type */
@@ -1765,12 +1781,12 @@ static Node *ew_elem(Cx *c, Node *e, Node *d, u32 k, Node **len, Ty **t, int *li
             Ty *tj;
             int lj;
             node_add(r, ew_elem(c, e->kid[j], d, k, len, &tj, &lj));
-            if (!ty_isnum(tj))
+            if (!ew_num(tj))
                 ml_error(e, "'%s' of %s", h, tyname(tj));
             if (j == 1)
                 *t = tj, *lit = lj;
-            else if (h[0] != '<' && h[0] != '>') { /* (a shift has its left operand's type) */
-                *t = ty_unify(*t, *lit, tj, lj);
+            else {
+                *t = ew_unify(*t, *lit, tj, lj, h[0] == '<' || h[0] == '>');
                 *lit = *lit && lj;
             }
         }
