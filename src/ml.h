@@ -24,12 +24,14 @@ typedef struct Ty {
     u32 align;
     u8 done; /* its fields are known */
     u8 slice; /* a slice []T: the record {p:*T n:i64}, b is T */
+    u8 clo;   /* a closure: the record {f:*u8 e:*u8}, its code and the addresses of what it captured; b its fn type */
 } Ty;
 extern Ty *t_void, *t_i8, *t_i16, *t_i32, *t_i64, *t_u8, *t_u16, *t_u32, *t_u64, *t_f32, *t_f64;
 Ty *ty_ptr(Ty *b);
 Ty *ty_arr(Ty *b, u32 n);
 Ty *ty_fn(Ty *ret, Ty **params, u32 n);
 Ty *ty_slice(Ty *b);
+Ty *ty_clo(Ty *fnty);
 Ty *node_aty(struct Node *n); /* a node's type, an array's own where the checker gave its first element's address */
 u64 ty_size(Ty *t);
 u32 ty_align(Ty *t);
@@ -87,6 +89,9 @@ struct Var {
     u32 name;
     Ty *ty;
     u8 global, param;
+    u8 cap;    /* a lambda's: a variable of the function around it, reached through the closure's env (capi) */
+    u32 capi;
+    Var *capof;
     u8 shared; /* sh x:T in a kernel: one for the block, in the device's shared memory (global, by its symbol) */
     u32 sym;  /* global: object symbol */
     u32 slot; /* local: stack slot (generator) */
@@ -113,6 +118,8 @@ struct Fn {
     u8 used;     /* generic: the copy that is the function itself (its untyped parameters i64) is called or taken */
     Fn *inst;    /* generic: its other copies */
     Fn *inst_next;
+    Fn *outer;   /* a lambda: the function it was written in */
+    u32 ncap;    /* a lambda: the variables around it it uses (a closure when not 0) */
     u32 sym;     /* object symbol */
     Fn *next;
 };

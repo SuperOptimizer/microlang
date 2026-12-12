@@ -8,7 +8,7 @@
 
 /* ---- types ---- */
 
-#define SCALAR(k, sz) {k, sz, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+#define SCALAR(k, sz) {k, sz, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 static Ty tv = SCALAR(K_VOID, 0), ti8 = SCALAR(K_INT, 1), ti16 = SCALAR(K_INT, 2), ti32 = SCALAR(K_INT, 4),
           ti64 = SCALAR(K_INT, 8), tu8 = SCALAR(K_UINT, 1), tu16 = SCALAR(K_UINT, 2), tu32 = SCALAR(K_UINT, 4),
           tu64 = SCALAR(K_UINT, 8), tf32 = SCALAR(K_FLT, 4), tf64 = SCALAR(K_FLT, 8);
@@ -93,6 +93,42 @@ Ty *ty_slice(Ty *b)
     buf_put(&nm, "[]", 2);
     ty_str(b, &nm);
     buf_u8(&nm, 0);
+    t->name = intern_cstr((char *)nm.p);
+    buf_free(&nm);
+    t->next = derived;
+    derived = t;
+    return t;
+}
+
+Ty *ty_clo(Ty *fnty)
+{
+    Ty *t;
+    Buf nm;
+    for (t = derived; t; t = t->next)
+        if (t->clo && t->b == fnty)
+            return t;
+    t = (Ty *)xmalloc(sizeof(Ty));
+    memset(t, 0, sizeof *t);
+    t->k = K_REC;
+    t->clo = 1;
+    t->b = fnty;
+    t->sz = 8;
+    t->nf = 2;
+    t->fname = (u32 *)xmalloc(2 * sizeof(u32));
+    t->fty = (Ty **)xmalloc(2 * sizeof(Ty *));
+    t->foff = (u64 *)xmalloc(2 * sizeof(u64));
+    t->fname[0] = intern_cstr("f");
+    t->fname[1] = intern_cstr("e");
+    t->fty[0] = t->fty[1] = ty_ptr(t_u8);
+    t->foff[0] = 0;
+    t->foff[1] = 8;
+    t->size = 16;
+    t->align = 8;
+    t->done = 1;
+    memset(&nm, 0, sizeof nm);
+    buf_put(&nm, "cl(", 3);
+    ty_str(fnty, &nm);
+    buf_put(&nm, ")", 2);
     t->name = intern_cstr((char *)nm.p);
     buf_free(&nm);
     t->next = derived;
@@ -265,6 +301,26 @@ Ty *ty_unify(Ty *a, int la, Ty *b, int lb)
 
 /* ---- names ---- */
 
+static Var *var_find(Fn *f, u32 name);
+static Var *var_new(Var **list, u32 name, Ty *t);
+
+/* name in f; in a lambda, a variable of the function around it (or around that) is captured: a variable of the
+   lambda's own that the closure's env points to */
+static Var *lookup(Fn *f, u32 name)
+{
+    Var *v = var_find(f, name), *ov;
+    if (v || !f || !f->lambda || !f->outer)
+        return v;
+    ov = lookup(f->outer, name);
+    if (!ov || ov->global)
+        return ov;
+    v = var_new(&f->vars, name, ov->ty);
+    v->cap = 1;
+    v->capof = ov;
+    v->capi = f->ncap++;
+    return v;
+}
+
 Fn *fns;
 Var *globals;
 
@@ -377,6 +433,9 @@ static void can_assign(Node *at, Ty *to, Ty *from)
 {
     if (to->slice && from == at->ty)
         from = node_aty(at);
+    if (from->clo && to->k == K_FN)
+        ml_error(at, "a lambda that uses the variables around it is a closure, %s, not a function's address %s: give it to an "
+                     "untyped parameter", tyname(from), tyname(to));
     if (to->k == K_ARR)
         ml_error(at, "an array cannot be assigned");
     if (from->k == K_VOID)
@@ -556,9 +615,11 @@ static Ty *chk_list(Cx *c, Node *n)
         ml_error(n, "() is nothing");
     {
         /* a call through a function's address: cb(x), s.f(x), table[i](x) */
-        Var *v = n->kid[0]->k == N_SYM ? var_find(c->fn, n->kid[0]->sym) : 0;
-        if (!h || (v && v->ty->k == K_FN)) {
+        Var *v = n->kid[0]->k == N_SYM ? lookup(c->fn, n->kid[0]->sym) : 0;
+        if (!h || (v && (v->ty->k == K_FN || v->ty->clo))) {
             Ty *ft = chk(c, n->kid[0]);
+            if (ft->clo)
+                ft = ft->b;
             if (ft->k != K_FN)
                 ml_error(n, "only a function or a function's address can be called, not %s", tyname(ft));
             if (na != ft->nf)
@@ -700,10 +761,12 @@ static Ty *chk_list(Cx *c, Node *n)
             f = fn_add(intern_cstr(name), n);
             f->def = d;
             f->lambda = 1;
+            f->outer = c->fn;
             declare_params(f, n->kid[1], 0, 0);
             n->fn = f;
         }
-        return set(n, fn_type(n->fn), 0);
+        fn_type(n->fn); /* (its body is checked now: what it captures is known after) */
+        return set(n, n->fn->ncap ? ty_clo(fn_type(n->fn)) : fn_type(n->fn), 0);
     }
     if (strcmp(h, "fn") == 0 || strcmp(h, "ext") == 0 || strcmp(h, "gpu") == 0)
         ml_error(n, "'%s' belongs at the top level", h);
@@ -807,7 +870,7 @@ static Ty *chk_list(Cx *c, Node *n)
     /* ---- assignment and declarations ---- */
     if (strcmp(h, "=") == 0 && na == 2) {
         Node *l = n->kid[1], *r = n->kid[2];
-        if (l->k == N_SYM && !var_find(c->fn, l->sym)) {
+        if (l->k == N_SYM && !lookup(c->fn, l->sym)) {
             if (is_keyword(l->sym))
                 ml_error(l, "'%s' is a keyword", intern_str(l->sym));
             chk(c, r);
@@ -1026,7 +1089,7 @@ static Ty *chk(Cx *c, Node *n)
         return set(n, ty_ptr(t_u8), 0);
     case N_SYM: {
         const char *s = intern_str(n->sym);
-        Fn *f0 = var_find(c->fn, n->sym) ? 0 : fn_find(n->sym);
+        Fn *f0 = lookup(c->fn, n->sym) ? 0 : fn_find(n->sym);
         /* a bare br, co, ^, pr, or name of a function of no parameters, is a call of it: hi is hi() */
         if (strcmp(s, "br") == 0 || strcmp(s, "co") == 0 || strcmp(s, "^") == 0 || strcmp(s, "pr") == 0 ||
             strcmp(s, "sync") == 0 || (f0 && f0->nparams == 0 && !f0->kernel)) {
@@ -1037,7 +1100,7 @@ static Ty *chk(Cx *c, Node *n)
             *n = *l; /* the bare word is the form of it */
             return t;
         }
-        n->var = var_find(c->fn, n->sym);
+        n->var = lookup(c->fn, n->sym);
         if (!n->var && !fn_find(n->sym) && c->fn && c->fn->kernel) {
             u32 k;
             for (k = 0; specials[k]; k++)
@@ -1054,8 +1117,6 @@ static Ty *chk(Cx *c, Node *n)
                 n->fn->used = 1;
                 return set(n, fn_type(n->fn), 0);
             }
-            if (c->fn && c->fn->lambda)
-                ml_error(n, "'%s' is not defined here: a lambda sees its parameters and the globals, not the variables around it", s);
             ml_error(n, "'%s' is not defined", s);
         }
         return set(n, n->var->ty->k == K_ARR ? ty_ptr(n->var->ty->b) : n->var->ty, 0);

@@ -13,6 +13,7 @@ static Fn *cur;
 static u32 brk_blk, cont_blk;
 static int gpu_used; /* the program calls the CUDA run time */
 static int dev_gen;  /* the IR being made is for the device */
+static u32 cur_env;  /* a closure's code: its env parameter, the addresses of what it captured */
 static u32 sret; /* a function returning a record: the address it is to be written to, its hidden first parameter */
 
 static int ity(Ty *t)
@@ -141,6 +142,8 @@ static u32 str_sym(Node *n)
 
 static u32 var_addr(Var *v)
 {
+    if (v->cap)
+        return ir_load(F, IT_I64, M_64, v->capi ? ir_ins(F, OP_ADD, IT_I64, cur_env, ir_const(F, IT_I64, 8 * v->capi)) : cur_env);
     return v->global ? ir_addr(F, v->sym, 0) : ir_slot_addr(F, v->slot, 0);
 }
 
@@ -635,15 +638,21 @@ static u32 gen_assign(Node *n)
 /* a call through a function's address */
 static u32 gen_icall(Node *n)
 {
-    Ty *ft = n->kid[0]->ty, *rt = ft->b;
-    u32 *args = (u32 *)xmalloc((n->n + 1) * sizeof(u32)), k, callee = gen(n->kid[0]), v, res = 0, *argv = args;
+    Ty *ft = n->kid[0]->ty->clo ? n->kid[0]->ty->b : n->kid[0]->ty, *rt = ft->b;
+    u32 *args = (u32 *)xmalloc((n->n + 2) * sizeof(u32)), k, callee = gen(n->kid[0]), v, res = 0, *argv = args, env = 0;
+    if (n->kid[0]->ty->clo) { /* a closure: its code, given its env first */
+        env = ir_load(F, IT_I64, M_64, ir_ins(F, OP_ADD, IT_I64, callee, ir_const(F, IT_I64, 8)));
+        callee = ir_load(F, IT_I64, M_64, callee);
+    }
     if (rt->k == K_REC) {
         res = ir_slot_addr(F, new_slot(rt), 0);
         *args++ = res;
     }
+    if (env)
+        *args++ = env;
     for (k = 1; k < n->n; k++)
         args[k - 1] = conv(gen(n->kid[k]), node_aty(n->kid[k]), ft->fty[k - 1]);
-    v = ir_call(F, rt->k == K_REC ? IT_VOID : ity(rt), callee, argv, n->n - 1 + (res != 0), 0xffffffffU, 0);
+    v = ir_call(F, rt->k == K_REC ? IT_VOID : ity(rt), callee, argv, n->n - 1 + (res != 0) + (env != 0), 0xffffffffU, 0);
     free(argv);
     return res ? res : v;
 }
@@ -654,6 +663,19 @@ static u32 gen_list(Node *n)
     u32 na = n->n - 1, k, v;
     if (n->op == 2)
         return gen_icall(n);
+    if (is(h, "fn") && n->fn->ncap) {
+        /* a closure: {code, env}, env the addresses of the variables it captured, here and now */
+        Fn *f = n->fn;
+        Var *cv;
+        u32 env = ir_slot_addr(F, ir_new_slot(F, 8 * f->ncap, 8), 0), clo = ir_slot_addr(F, new_slot(n->ty), 0);
+        for (cv = f->vars; cv; cv = cv->next)
+            if (cv->cap)
+                ir_store(F, M_64, cv->capi ? ir_ins(F, OP_ADD, IT_I64, env, ir_const(F, IT_I64, 8 * cv->capi)) : env,
+                         var_addr(cv->capof));
+        ir_store(F, M_64, clo, ir_addr(F, fn_sym(f), 0));
+        ir_store(F, M_64, ir_ins(F, OP_ADD, IT_I64, clo, ir_const(F, IT_I64, 8)), env);
+        return clo;
+    }
     if (is(h, "fn")) /* a lambda: its address */
         return ir_addr(F, fn_sym(n->fn), 0);
     if (is(h, "do")) {
@@ -1090,7 +1112,10 @@ static void gen_body(Fn *f)
     F->sym = fn_sym(f);
     F->ret_ty = (u8)(f->ret->k == K_REC ? IT_VOID : ity(f->ret));
     sret = f->ret->k == K_REC ? ir_add_param(F, IT_I64) : 0;
+    cur_env = f->ncap ? ir_add_param(F, IT_I64) : 0;
     for (v = f->vars; v; v = v->next) {
+        if (v->cap)
+            continue;
         if (v->shared) {
             char nm[160];
             u32 al = ty_align(v->ty);

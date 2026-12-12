@@ -151,12 +151,17 @@ no bounds checks.
 or `&f` is its address; anything of a function type can be called, `f(x)`. Function values convert to and from
 pointers and integers, so C's callbacks take them.
 
-**Lambdas.** `\x y: body` is `(fn (x y) body)`: a function with no name, whose value is its address. It sees its
-own parameters and the globals, not the variables of the function around it (no closures yet). It ends its line
-or its parenthesised group.
+**Lambdas.** `\x y: body` is `(fn (x y) body)`: a function with no name. One that uses only its parameters and
+the globals is a plain function's address. One that uses the variables of the function around it is a closure
+(`cl(fn(T...)R)`, its code and the addresses of those variables): it reads and writes them, by reference, while
+that function runs, so it suits what is passed down (map, fold, sort) and not what is kept. An untyped parameter
+takes a closure; a `fn(T...)R` parameter, being C's function pointer, does not. A lambda ends its line or its
+parenthesised group.
 
     map p:*i n f:fn(i)i = @ i 0..n: p[i] = f(p[i])
     map a 5 \x: x*x+1
+    t = 0
+    each a 5 \x: t += x          # each p n f = @ i 0..n: f(p[i])
     qsort v 5 4 \p:*u8 q:*u8: (*p:*f32 > *q:*f32):i32 - (*p:*f32 < *q:*f32):i32
 
 **GPU.** `gpu name params = body` is a kernel: it is compiled to PTX by mcc's back end and embedded in the
@@ -221,5 +226,5 @@ More are in `tests/`.
 
 ## Not there yet
 
-Closures, macros that run code at compile time, arm64 targets, and debug
+Closures that outlive the function that made them, macros that run code at compile time, arm64 targets, and debug
 information.
