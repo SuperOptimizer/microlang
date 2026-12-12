@@ -159,13 +159,25 @@ cat a b =
   memcpy s.p+a.n b.p b.n*sz(b[0])
   s.n = a.n+b.n
   s
-# tab n f: a new slice of f(0) ... f(n-1) (f(0) is called once even when n is 0: its type is the slice's)
+# tab n f: a new slice of f(0) ... f(n-1); mp s f: of f(x) for each x of s; fl s f: the x of s for which f(x)
+# (? 0: v = f(..) gives v f's type, calling nothing)
 tab n f =
-  v = f(0)
+  ? 0: v = f(0)
   s = (&v)[0..0]
   s.p = 0
-  @ i 0..n: push &s (? i f(i) v)
+  @ i 0..n: push &s f(i)
   s
+mp s f =
+  ? 0: v = f(s[0])
+  r = (&v)[0..0]
+  r.p = 0
+  @ x s: push &r f(x)
+  r
+fl s f =
+  r = s[0..0]
+  r.p = 0
+  @ x s: ? f(x): push &r x
+  r
 # maps [K]V: d[k] is k's value, made (zero) when k is not there; @ e d: each entry (a copy), e.k and e.v; d.n of them.
 # has d k: is k there (not making it); dl &d k: take k out (1 if it was there); ks d: its keys, a new slice; top d: the entry of greatest v
 # (h 0 when d is empty)
