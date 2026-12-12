@@ -154,7 +154,21 @@ static u32 var_addr(Var *v)
 {
     if (v->cap)
         return ir_load(F, IT_I64, M_64, v->capi ? ir_ins(F, OP_ADD, IT_I64, cur_env, ir_const(F, IT_I64, 8 * v->capi)) : cur_env);
+    if (v->boxed)
+        return ir_load(F, IT_I64, M_64, ir_slot_addr(F, v->slot, 0));
     return v->global ? ir_addr(F, v->sym, 0) : ir_slot_addr(F, v->slot, 0);
+}
+
+static Fn *libc_fn(const char *name);
+static u32 fn_sym(Fn *f);
+
+/* calloc(1, n): a box, an escaping lambda's env */
+static u32 heap(u64 n)
+{
+    u32 a[2];
+    a[0] = ir_const(F, IT_I64, 1);
+    a[1] = ir_const(F, IT_I64, (i64)n);
+    return ir_call(F, IT_I64, ir_addr(F, fn_sym(libc_fn("calloc")), 0), a, 2, 0xffffffffU, 0);
 }
 
 static u32 gen(Node *n);
@@ -775,7 +789,7 @@ static u32 gen_list(Node *n)
         Fn *f = n->fn;
         u32 lam = ir_slot_addr(F, ir_new_slot(F, 8, 8), 0), env = 0;
         if (f->ncapv) {
-            env = ir_slot_addr(F, ir_new_slot(F, 8 * f->ncapv, 8), 0);
+            env = f->esc || (f->of && f->of->esc) ? heap(8 * f->ncapv) : ir_slot_addr(F, ir_new_slot(F, 8 * f->ncapv, 8), 0);
             for (k = 0; k < f->ncapv; k++)
                 ir_store(F, M_64, k ? ir_ins(F, OP_ADD, IT_I64, env, ir_const(F, IT_I64, 8 * k)) : env, var_addr(f->capv[k]));
         }
@@ -1250,12 +1264,16 @@ static void gen_body(Fn *f)
             ptx_shared(v->sym, ty_size(v->ty), al < 16 ? 16 : al, 0);
             continue;
         }
-        v->slot = new_slot(v->ty);
+        if (v->boxed) {
+            v->slot = ir_new_slot(F, 8, 8);
+            ir_store(F, M_64, ir_slot_addr(F, v->slot, 0), heap(ty_size(v->ty)));
+        } else
+            v->slot = new_slot(v->ty);
         if (v->param) {
             u32 p = ir_add_param(F, ity(v->ty));
             if (v->ty->k == K_PTR && opt_alias_roots())
                 F->ins[p].flags = PARAM_PTR;
-            store(ir_slot_addr(F, v->slot, 0), v->ty, p);
+            store(var_addr(v), v->ty, p);
         }
     }
     for (k = 3; k < d->n; k++) {

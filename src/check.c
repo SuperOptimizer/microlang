@@ -1583,6 +1583,24 @@ static void const_init(Node *n)
     chk(&c, n);
 }
 
+/* A lambda whose type a function returns, or a global holds, outlives the function that made it: what it captured
+   is boxed (in the heap from the start of that function), and its env is malloc'd. */
+static void escapes(Ty *t)
+{
+    Fn *tf;
+    u32 k;
+    if (!t || !t->lam || t->lamfn->esc)
+        return;
+    tf = t->lamfn->of ? t->lamfn->of : t->lamfn;
+    tf->esc = t->lamfn->esc = 1;
+    for (k = 0; k < tf->ncapv; k++) {
+        Var *v = tf->capv[k];
+        while (v->cap && v->capof)
+            v = v->capof;
+        v->boxed = 1;
+    }
+}
+
 void check_program(Node *top)
 {
     u32 k;
@@ -1736,5 +1754,13 @@ void check_program(Node *top)
         for (f = fns; f; f = f->next)
             if (!f->ext && f->state == 0 && (!f->untyped || f->used))
                 check_fn(f);
+    }
+    {
+        Var *v;
+        for (f = fns; f; f = f->next)
+            if (!f->ext && f->state == 2)
+                escapes(f->ret);
+        for (v = globals; v; v = v->next)
+            escapes(v->ty);
     }
 }

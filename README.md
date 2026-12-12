@@ -186,9 +186,11 @@ pointers and integers, so C's callbacks take them.
 
 **Lambdas.** `\x y: body` is `(fn (x y) body)`. Each lambda is a type of its own, and generic as a function is: a
 call of it is a direct call of its copy for the arguments' types (so `each f \x: t += x` adds `f32`s as `f32`s,
-and the call can be put in line). It sees the variables of the function around it, by reference, while that
-function runs: it suits what is passed down (map, fold, sort), not what is kept. Given where a function's address
-is wanted (`f:fn(i)i`, C's `qsort`), it is its copy for those parameters, and then it must use none of the
+and the call can be put in line). It sees the variables of the function around it, by reference. A lambda a
+function returns, or a global holds, outlives the function that made it: the variables it uses are then kept in
+the heap, a set per call of it (the `ctr` of tests/escape.ml makes counters of their own); passing one down
+costs nothing, as before. One kept some other way (in a record through a pointer) is not seen. Given where a
+function's address is wanted (`f:fn(i)i`, C's `qsort`), it is its copy for those parameters, and then it must use none of the
 variables around it. A lambda ends its line or its parenthesised group.
 
     map p:*i n f:fn(i)i = @ i 0..n: p[i] = f(p[i])
@@ -276,5 +278,4 @@ More are in `tests/`.
 
 ## Not there yet
 
-Lambdas that outlive the function that made them, macros that run code at compile time, arm64 targets, and debug
-information.
+Macros that run code at compile time, arm64 targets, and debug information.
