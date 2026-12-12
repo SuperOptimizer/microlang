@@ -87,3 +87,10 @@ cat a b =
   memcpy s.p+a.n b.p b.n*sz(b[0])
   s.n = a.n+b.n
   s
+# tab n f: a new slice of f(0) ... f(n-1) (f(0) is called once even when n is 0: its type is the slice's)
+tab n f =
+  v = f(0)
+  s = (&v)[0..0]
+  s.p = 0
+  @ i 0..n: push &s (? i f(i) v)
+  s

@@ -90,7 +90,7 @@ of the file uses one; then it stays a global.
       @ j i*i..n..i: s[j] = 1
     pr c
 
-On the same programs ml takes about 0.4 of C's tokens and 0.8 of Python's (`bench/tokens`).
+On the same programs ml takes about 0.4 of C's tokens and 0.75 of Python's (`bench/tokens`).
 
 **Top level.** `name params = body` defines a function, `name = constant` a global, `name:T` a zero global,
 `rec Name field:T ...` a record, `mac name params = template` a macro, `use name` (or `use "path"`) the
@@ -204,7 +204,7 @@ compiled for the device too.
       sync
 
 **The library.** `use std` (`lib/std.ml`, or `ML_LIB`): `each s f`, `map s f` (in place), `fold s acc f`, `sum`,
-`mn`, `mx`, `cnt s f`, `any s f`, `all s f`, `find s v` (an index or -1), `fill s v`, `iota`, `rev`, `sort`, and the
+`mn`, `mx`, `cnt s f`, `any s f`, `all s f`, `find s v` (an index or -1), `fill s v`, `iota`, `rev`, `sort`, `tab n f` (a new slice of f(0) .. f(n-1)), and the
 macro `sw a b`. They take slices; an array given to an untyped parameter is a slice of all of it. `push &s v` and
 `pop(&s)` grow and shrink a slice (start with `s:[]T`; it is realloc'd at powers of two). `rdi`, `rdf` read a
 number from stdin, `rdl` a line as a new `[]u8`; `eof` is 1 once input ran out. Text is `[]u8`: `cs p` makes

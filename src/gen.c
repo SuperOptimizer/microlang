@@ -471,6 +471,16 @@ static u32 fn_sym(Fn *f)
 static void pr_val(Buf *fmt, u32 **args, u32 *na, u32 *cap, u32 v, Ty *t, int lit)
 {
     const char *f;
+    if (t->slice && (t->b == t_u8 || t->b == t_i8)) { /* text */
+        buf_put(fmt, "%.*s", 4);
+        if (*na + 2 >= *cap) {
+            *cap *= 2;
+            *args = (u32 *)xrealloc(*args, *cap * sizeof(u32));
+        }
+        (*args)[(*na)++] = ir_ins(F, OP_TRUNC, IT_I32, ir_load(F, IT_I64, M_64, ir_ins(F, OP_ADD, IT_I64, v, ir_const(F, IT_I64, 8))), 0);
+        (*args)[(*na)++] = ir_load(F, IT_I64, M_64, v);
+        return;
+    }
     if (t->k == K_REC) {
         u32 k;
         buf_u8(fmt, '{');
