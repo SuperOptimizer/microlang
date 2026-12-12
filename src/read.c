@@ -242,8 +242,12 @@ static Node *read_type(void)
     if (p < end && *p == '[') {
         Node *n;
         p++;
+        if (p < end && *p == ']') { /* []T: a slice */
+            p++;
+            return list2("[]", read_type(), 0, line, col);
+        }
         if (p >= end || *p < '0' || *p > '9')
-            rerr("an array type is [N]T");
+            rerr("an array type is [N]T, a slice's []T");
         n = read_number();
         if (p >= end || *p != ']')
             rerr("']' expected");

@@ -8,7 +8,7 @@
 
 /* ---- types ---- */
 
-#define SCALAR(k, sz) {k, sz, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+#define SCALAR(k, sz) {k, sz, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 static Ty tv = SCALAR(K_VOID, 0), ti8 = SCALAR(K_INT, 1), ti16 = SCALAR(K_INT, 2), ti32 = SCALAR(K_INT, 4),
           ti64 = SCALAR(K_INT, 8), tu8 = SCALAR(K_UINT, 1), tu16 = SCALAR(K_UINT, 2), tu32 = SCALAR(K_UINT, 4),
           tu64 = SCALAR(K_UINT, 8), tf32 = SCALAR(K_FLT, 4), tf64 = SCALAR(K_FLT, 8);
@@ -61,6 +61,43 @@ Ty *ty_fn(Ty *ret, Ty **params, u32 n)
 Ty *ty_arr(Ty *b, u32 n)
 {
     return ty_derive(K_ARR, b, n);
+}
+
+Ty *ty_slice(Ty *b)
+{
+    Ty *t;
+    Buf nm;
+    for (t = derived; t; t = t->next)
+        if (t->slice && t->b == b)
+            return t;
+    t = (Ty *)xmalloc(sizeof(Ty));
+    memset(t, 0, sizeof *t);
+    t->k = K_REC;
+    t->slice = 1;
+    t->b = b;
+    t->sz = 8;
+    t->nf = 2;
+    t->fname = (u32 *)xmalloc(2 * sizeof(u32));
+    t->fty = (Ty **)xmalloc(2 * sizeof(Ty *));
+    t->foff = (u64 *)xmalloc(2 * sizeof(u64));
+    t->fname[0] = intern_cstr("p");
+    t->fname[1] = intern_cstr("n");
+    t->fty[0] = ty_ptr(b);
+    t->fty[1] = t_i64;
+    t->foff[0] = 0;
+    t->foff[1] = 8;
+    t->size = 16;
+    t->align = 8;
+    t->done = 1;
+    memset(&nm, 0, sizeof nm);
+    buf_put(&nm, "[]", 2);
+    ty_str(b, &nm);
+    buf_u8(&nm, 0);
+    t->name = intern_cstr((char *)nm.p);
+    buf_free(&nm);
+    t->next = derived;
+    derived = t;
+    return t;
 }
 
 u64 ty_size(Ty *t)
@@ -173,6 +210,12 @@ Ty *ml_type(Node *n)
                 ml_error(n->kid[1]->kid[j], "a parameter of that type");
         }
         return ty_fn(r, ps, n->kid[1]->n);
+    }
+    if (n->k == N_LIST && n->n == 2 && is_sym(n->kid[0], "[]")) {
+        Ty *e = ml_type(n->kid[1]);
+        if (e->k == K_VOID || (e->k == K_REC && !e->done))
+            ml_error(n, "a slice of %s", e->k == K_VOID ? "v" : "a record not yet complete");
+        return ty_slice(e);
     }
     if (n->k == N_LIST && n->n == 3 && is_sym(n->kid[0], "[]") && n->kid[1]->k == N_INT) {
         Ty *e = ml_type(n->kid[2]);
@@ -314,8 +357,22 @@ static Ty *declared_type(Node *val)
     return val->ty;
 }
 
+Ty *node_aty(Node *n)
+{
+    if (n->k == N_SYM && n->var && n->var->ty->k == K_ARR)
+        return n->var->ty;
+    if (n->k == N_LIST && n->n == 3 && n->op == 1 && is_sym(n->kid[0], ".") && n->kid[1]->ty) {
+        Ty *r = n->kid[1]->ty->k == K_PTR ? n->kid[1]->ty->b : n->kid[1]->ty;
+        if (r->k == K_REC && n->i < r->nf && r->fty[n->i]->k == K_ARR)
+            return r->fty[n->i];
+    }
+    return n->ty;
+}
+
 static void can_assign(Node *at, Ty *to, Ty *from)
 {
+    if (to->slice && from == at->ty)
+        from = node_aty(at);
     if (to->k == K_ARR)
         ml_error(at, "an array cannot be assigned");
     if (from->k == K_VOID)
@@ -326,6 +383,8 @@ static void can_assign(Node *at, Ty *to, Ty *from)
         ml_error(at, "%s cannot become %s", tyname(from), tyname(to));
     }
     if (to->k == K_REC || from->k == K_REC) {
+        if (to->slice && from->k == K_ARR && from->b == to->b)
+            return; /* an array becomes a slice of all of it */
         if (to != from)
             ml_error(at, "%s cannot become %s", tyname(from), tyname(to));
         return;
@@ -346,6 +405,23 @@ static int is_lvalue(Node *n)
     if (h && strcmp(h, ".") == 0)
         return !n->op;
     return h && ((strcmp(h, "*") == 0 && n->n == 2) || strcmp(h, "[]") == 0);
+}
+
+/* (@ x s body...) is a loop over the elements of s when x is a name that is not a function's and s is plainly an
+   array or a slice: a variable of one, a[lo..hi] or a[], or anything when x is not yet a variable (a while loop
+   on an unknown name could not be right) */
+static int is_each(Cx *c, Node *n)
+{
+    Node *x = n->kid[1], *s = n->n > 2 ? n->kid[2] : 0;
+    Var *v;
+    if (!s || x->k != N_SYM || fn_find(x->sym) || is_keyword(x->sym))
+        return 0;
+    if (!var_find(c->fn, x->sym))
+        return 1;
+    if (s->k == N_SYM && (v = var_find(c->fn, s->sym)) != 0)
+        return v->ty->k == K_ARR || v->ty->slice;
+    return head(s) && strcmp(head(s), "[]") == 0 &&
+           (s->n == 2 || (s->n == 3 && head(s->kid[2]) && strcmp(head(s->kid[2]), "..") == 0));
 }
 
 static Ty *fn_type(Fn *f)
@@ -457,6 +533,25 @@ static Ty *chk_list(Cx *c, Node *n)
             if (!ty_isint(i->var->ty))
                 ml_error(i, "'%s' is %s, not an integer", intern_str(i->sym), tyname(i->var->ty));
             set(i, i->var->ty, 0);
+            for (k = 3; k < n->n; k++)
+                chk(c, n->kid[k]);
+        } else if (n->i == 1 || is_each(c, n)) {
+            /* @ x s body: x each element of the array or slice s; x is new here */
+            Node *x = n->kid[1];
+            Ty *t;
+            chk(c, n->kid[2]);
+            t = node_aty(n->kid[2]);
+            if (t->k != K_ARR && !t->slice) {
+                if (!var_find(c->fn, x->sym))
+                    ml_error(x, "'%s' is not defined (and to loop over it, %s is not an array or a slice)", intern_str(x->sym), tyname(t));
+                ml_error(n->kid[2], "@ x s: s is %s, not an array or a slice", tyname(t));
+            }
+            n->i = 1;
+            x->var = var_find(c->fn, x->sym);
+            if (!x->var)
+                x->var = var_new(&c->fn->vars, x->sym, t->b);
+            can_assign(x, x->var->ty, t->b);
+            set(x, x->var->ty, 0);
             for (k = 3; k < n->n; k++)
                 chk(c, n->kid[k]);
         } else {
@@ -646,8 +741,27 @@ static Ty *chk_list(Cx *c, Node *n)
             ml_error(n, "'&' of something that is not a variable or a place in memory");
         return set(n, ty_ptr(e->ty), 0);
     }
+    if (strcmp(h, "[]") == 0 && (na == 1 || (na == 2 && head(n->kid[2]) && strcmp(head(n->kid[2]), "..") == 0 && n->kid[2]->n == 3))) {
+        /* a[lo..hi], a[]: a slice of an array, a pointer or a slice */
+        Ty *t;
+        chk(c, n->kid[1]);
+        t = node_aty(n->kid[1]);
+        if (!(t->k == K_ARR || t->slice || (na == 2 && t->k == K_PTR && t->b->k != K_VOID)))
+            ml_error(n, "a slice of %s%s", tyname(t), t->k == K_PTR ? ": a pointer needs its bounds, p[lo..hi]" : "");
+        if (na == 2) {
+            Node *r = n->kid[2];
+            chk(c, r->kid[1]);
+            chk(c, r->kid[2]);
+            need_int(r->kid[1]);
+            need_int(r->kid[2]);
+            set(r, t_i64, 0);
+        }
+        return set(n, ty_slice(t->b), 0);
+    }
     if (strcmp(h, "[]") == 0 && na == 2) {
         Ty *t = chk(c, n->kid[1]);
+        if (t->slice)
+            t = ty_ptr(t->b);
         chk(c, n->kid[2]);
         need_int(n->kid[2]);
         if (t->k != K_PTR || t->b->k == K_VOID)

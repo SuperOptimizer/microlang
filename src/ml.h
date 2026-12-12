@@ -23,11 +23,14 @@ typedef struct Ty {
     u64 *foff, size;
     u32 align;
     u8 done; /* its fields are known */
+    u8 slice; /* a slice []T: the record {p:*T n:i64}, b is T */
 } Ty;
 extern Ty *t_void, *t_i8, *t_i16, *t_i32, *t_i64, *t_u8, *t_u16, *t_u32, *t_u64, *t_f32, *t_f64;
 Ty *ty_ptr(Ty *b);
 Ty *ty_arr(Ty *b, u32 n);
 Ty *ty_fn(Ty *ret, Ty **params, u32 n);
+Ty *ty_slice(Ty *b);
+Ty *node_aty(struct Node *n); /* a node's type, an array's own where the checker gave its first element's address */
 u64 ty_size(Ty *t);
 u32 ty_align(Ty *t);
 int ty_field(Ty *r, u32 name); /* the index of a field of a record, or -1 */

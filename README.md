@@ -80,7 +80,7 @@ it. Parameters are `i64` unless annotated (`p:*u8`). The return type is inferred
 value, or written as `name:T params = ...`. `main` returns `i32` (0 unless `^n`).
 
 **Types.** `i8 i16 i32 i64 u8 u16 u32 u64 f32 f64`, with `i` = `i64`, `u` = `u64`, `f` = `f64`, `b` = `u8`,
-`v` = nothing. `*T` is a pointer, `[N]T` an array, a record's name a record. Integer and float literals have no type of their own: they take
+`v` = nothing. `*T` is a pointer, `[N]T` an array, `[]T` a slice, a record's name a record. Integer and float literals have no type of their own: they take
 the type of the other operand, so `x:u8 + 1` is a `u8` (`i64` / `f64` when nothing else decides). Comparisons give
 `i32`. Narrow integers wrap. `e:T` converts. Pointers convert to and from integers and other pointers without
 ceremony.
@@ -95,6 +95,7 @@ ceremony.
 | `? c a b`, `? c1 a c2 b e` | if / elif / else; a value when there is an else |
 | `@ c body...` | while |
 | `@ i a..b body...` | for i from a up to b-1 |
+| `@ x s body...` | for each element of an array or slice (x new, or s plainly one) |
 | `br`, `co` | break, continue |
 | `^e`, `^` | return |
 | `pr a b ...` | print, space-separated, newline; a format from the types (`%s` for `*u8`) |
@@ -128,6 +129,17 @@ Names in the template that end in `_` are new at each expansion, so temporaries 
       b = t_
     mac unless c body... = ? !c (do body)
     mac each i n body... = @ i 0..n body
+
+**Slices.** `[]T` is `{p:*T n:i64}`: `a[lo..hi]` slices an array, a pointer or a slice, `a[]` is all of an array,
+`s[i]` indexes, `s.n` and `s.p` are its length and pointer. An array passed or assigned where a slice is wanted
+becomes a slice of all of it. `pr` prints a slice or an array as `[1 2 3]`, and a `[]u8` as its text. There are
+no bounds checks.
+
+    sum s:[]i =
+      t = 0
+      @ x s: t += x
+      t
+    pr sum(a) sum(a[2..5]) "hello world"[0..5]
 
 **Functions as values.** `fn(T...)R` is the type of a function. A function's bare name (when it has parameters)
 or `&f` is its address; anything of a function type can be called, `f(x)`. Function values convert to and from
@@ -180,5 +192,5 @@ More are in `tests/`.
 
 ## Not there yet
 
-Closures, macros that run code at compile time, generics, slices, modules, GPU kernels through mcc's PTX back end, arm64 targets, and debug
+Closures, macros that run code at compile time, generics, modules, GPU kernels through mcc's PTX back end, arm64 targets, and debug
 information.

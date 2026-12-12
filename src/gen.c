@@ -58,10 +58,24 @@ static u32 norm(u32 v, Ty *t)
     return ir_ins(F, t->sz == 1 ? (t->k == K_INT ? OP_SEXT8 : OP_ZEXT8) : (t->k == K_INT ? OP_SEXT16 : OP_ZEXT16), IT_I32, v, 0);
 }
 
+static u32 new_slot(Ty *t);
+static void store(u32 addr, Ty *t, u32 v);
+
+/* a slice made in a new slot: {p n} */
+static u32 mk_slice(Ty *st, u32 p, u32 n)
+{
+    u32 a = ir_slot_addr(F, new_slot(st), 0);
+    store(a, st->fty[0], p);
+    store(ir_ins(F, OP_ADD, IT_I64, a, ir_const(F, IT_I64, 8)), t_i64, n);
+    return a;
+}
+
 static u32 conv(u32 v, Ty *from, Ty *to)
 {
     int fi, ti;
     u64 c;
+    if (to->slice && from->k == K_ARR) /* an array becomes a slice of all of it */
+        return mk_slice(to, v, ir_const(F, IT_I64, from->n));
     from = decay(from);
     if (to->k == K_VOID)
         return 0;
@@ -157,6 +171,8 @@ static u32 lv_addr(Node *n, Ty **t)
         Node *a = n->kid[1], *i = n->kid[2];
         u32 base = gen(a), idx = conv(gen(i), i->ty, t_i64);
         u64 esz = ty_size(decay(a->ty)->b);
+        if (a->ty->slice)
+            base = ir_load(F, IT_I64, M_64, base);
         *t = decay(a->ty)->b;
         return ir_ins(F, OP_ADD, IT_I64, base, ir_ins(F, OP_MUL, IT_I64, idx, ir_const(F, IT_I64, esz)));
     }
@@ -305,6 +321,43 @@ static u32 gen_if(Node *n)
     return val ? load(ir_slot_addr(F, s, 0), n->ty) : 0;
 }
 
+/* @ x s body: x each element of the array or slice s */
+static void gen_each(Node *n)
+{
+    u32 sb = brk_blk, sc = cont_blk, k;
+    u32 headb = ir_new_block(F), body = ir_new_block(F), step = ir_new_block(F), exit_ = ir_new_block(F);
+    Node *s = n->kid[2];
+    Var *xv = n->kid[1]->var;
+    Ty *st = node_aty(s), *et = st->b;
+    u32 ps = ir_new_slot(F, 8, 8), ns = ir_new_slot(F, 8, 8), is_ = ir_new_slot(F, 8, 8), a = gen(s), p, i;
+    if (st->slice) {
+        store(ir_slot_addr(F, ns, 0), t_i64, ir_load(F, IT_I64, M_64, ir_ins(F, OP_ADD, IT_I64, a, ir_const(F, IT_I64, 8))));
+        a = ir_load(F, IT_I64, M_64, a);
+    } else
+        store(ir_slot_addr(F, ns, 0), t_i64, ir_const(F, IT_I64, st->n));
+    store(ir_slot_addr(F, ps, 0), t_i64, a);
+    store(ir_slot_addr(F, is_, 0), t_i64, ir_const(F, IT_I64, 0));
+    ir_jmp(F, headb);
+    F->cur = headb;
+    i = load(ir_slot_addr(F, is_, 0), t_i64);
+    ir_br(F, ir_ins(F, OP_SLT, IT_I32, i, load(ir_slot_addr(F, ns, 0), t_i64)), body, exit_);
+    F->cur = body;
+    p = ir_ins(F, OP_ADD, IT_I64, load(ir_slot_addr(F, ps, 0), t_i64),
+               ir_ins(F, OP_MUL, IT_I64, i, ir_const(F, IT_I64, ty_size(et))));
+    store(var_addr(xv), xv->ty, conv(load(p, et), et, xv->ty));
+    brk_blk = exit_;
+    cont_blk = step;
+    for (k = 3; k < n->n; k++)
+        gen(n->kid[k]);
+    ir_jmp(F, step);
+    F->cur = step;
+    store(ir_slot_addr(F, is_, 0), t_i64, ir_ins(F, OP_ADD, IT_I64, load(ir_slot_addr(F, is_, 0), t_i64), ir_const(F, IT_I64, 1)));
+    ir_jmp(F, headb);
+    F->cur = exit_;
+    brk_blk = sb;
+    cont_blk = sc;
+}
+
 static void gen_loop(Node *n)
 {
     u32 sb = brk_blk, sc = cont_blk, k, body_from;
@@ -352,7 +405,7 @@ static void gen_ret(Node *n)
     Ty *rt = cur->ret;
     if (rt->k == K_REC) {
         if (n->n == 2)
-            store(sret, rt, gen(n->kid[1]));
+            store(sret, rt, conv(gen(n->kid[1]), node_aty(n->kid[1]), rt));
         else
             clear(sret, rt);
         ir_ret(F, 0);
@@ -380,8 +433,7 @@ static u32 fn_sym(Fn *f)
     return f->sym;
 }
 
-/* pr a b c: printf with a format made from the types, a space between, a newline after */
-/* one value of pr's: its format, its arguments (a record: its fields in braces) */
+/* one value's conversion in a printf format, and its argument; a record as {a b} */
 static void pr_val(Buf *fmt, u32 **args, u32 *na, u32 *cap, u32 v, Ty *t, int lit)
 {
     const char *f;
@@ -419,27 +471,90 @@ static void pr_val(Buf *fmt, u32 **args, u32 *na, u32 *cap, u32 v, Ty *t, int li
     (*args)[(*na)++] = v;
 }
 
+
+static void pr_flush(Buf *fmt, u32 *args, u32 na)
+{
+    Node sn;
+    buf_u8(fmt, 0);
+    memset(&sn, 0, sizeof sn);
+    sn.s = (char *)fmt->p;
+    sn.n = (u32)fmt->len - 1;
+    args[0] = ir_addr(F, str_sym(&sn), 0);
+    ir_call(F, IT_I32, ir_addr(F, fn_sym(libc_fn("printf")), 0), args, na, 1, 0);
+    fmt->len = 0;
+}
+
+/* a slice (or an array) printed as [a b c]: a loop of printf("%.*s<element>", i != 0, " ", element) */
+static void pr_seq(u32 base, u32 count, Ty *et)
+{
+    u32 cap = 16, *args = (u32 *)xmalloc(cap * sizeof(u32)), na = 4;
+    u32 is_ = ir_new_slot(F, 8, 8), headb = ir_new_block(F), body = ir_new_block(F), exit_ = ir_new_block(F), i, p;
+    Buf fmt;
+    Node sp;
+    memset(&fmt, 0, sizeof fmt);
+    memset(&sp, 0, sizeof sp);
+    sp.s = " ";
+    sp.n = 1;
+    store(ir_slot_addr(F, is_, 0), t_i64, ir_const(F, IT_I64, 0));
+    ir_jmp(F, headb);
+    F->cur = headb;
+    i = load(ir_slot_addr(F, is_, 0), t_i64);
+    ir_br(F, ir_ins(F, OP_SLT, IT_I32, i, count), body, exit_);
+    F->cur = body;
+    p = ir_ins(F, OP_ADD, IT_I64, base, ir_ins(F, OP_MUL, IT_I64, i, ir_const(F, IT_I64, ty_size(et))));
+    buf_put(&fmt, "%.*s", 4);
+    args[1] = ir_ins(F, OP_NE, IT_I32, i, ir_const(F, IT_I64, 0));
+    args[2] = ir_addr(F, str_sym(&sp), 0);
+    na = 3;
+    pr_val(&fmt, &args, &na, &cap, load(p, et), decay(et), 0);
+    pr_flush(&fmt, args, na);
+    store(ir_slot_addr(F, is_, 0), t_i64, ir_ins(F, OP_ADD, IT_I64, i, ir_const(F, IT_I64, 1)));
+    ir_jmp(F, headb);
+    F->cur = exit_;
+    buf_free(&fmt);
+    free(args);
+}
+
 /* pr a b c: printf with a format made from the types, a space between, a newline after */
 static void gen_pr(Node *n)
 {
     Buf fmt;
     u32 cap = 16, *args = (u32 *)xmalloc(cap * sizeof(u32)), k, na = 1;
-    Node sn;
     memset(&fmt, 0, sizeof fmt);
     for (k = 1; k < n->n; k++) {
         Node *a = n->kid[k];
+        Ty *at = node_aty(a);
         u32 v = gen(a);
         if (k > 1)
             buf_u8(&fmt, ' ');
+        if (at->slice && (at->b == t_u8 || at->b == t_i8)) { /* []u8: its bytes, as text */
+            buf_put(&fmt, "%.*s", 4);
+            if (na + 2 >= cap) {
+                cap *= 2;
+                args = (u32 *)xrealloc(args, cap * sizeof(u32));
+            }
+            args[na++] = ir_ins(F, OP_TRUNC, IT_I32, ir_load(F, IT_I64, M_64, ir_ins(F, OP_ADD, IT_I64, v, ir_const(F, IT_I64, 8))), 0);
+            args[na++] = ir_load(F, IT_I64, M_64, v);
+            continue;
+        }
+        if (at->slice || (at->k == K_ARR && at->b != t_u8 && at->b != t_i8)) {
+            u32 base = v, count;
+            if (at->slice) {
+                count = ir_load(F, IT_I64, M_64, ir_ins(F, OP_ADD, IT_I64, v, ir_const(F, IT_I64, 8)));
+                base = ir_load(F, IT_I64, M_64, v);
+            } else
+                count = ir_const(F, IT_I64, at->n);
+            buf_u8(&fmt, '[');
+            pr_flush(&fmt, args, na);
+            na = 1;
+            pr_seq(base, count, at->b);
+            buf_u8(&fmt, ']');
+            continue;
+        }
         pr_val(&fmt, &args, &na, &cap, v, decay(a->ty), a->lit);
     }
     buf_u8(&fmt, '\n');
-    buf_u8(&fmt, 0);
-    memset(&sn, 0, sizeof sn);
-    sn.s = (char *)fmt.p;
-    sn.n = (u32)fmt.len - 1;
-    args[0] = ir_addr(F, str_sym(&sn), 0);
-    ir_call(F, IT_I32, ir_addr(F, fn_sym(libc_fn("printf")), 0), args, na, 1, 0);
+    pr_flush(&fmt, args, na);
     buf_free(&fmt);
     free(args);
 }
@@ -458,7 +573,7 @@ static u32 gen_call(Node *n)
         Ty *t = decay(a->ty);
         v = gen(a);
         if (k - 1 < f->nparams)
-            v = conv(v, a->ty, f->pty[k - 1]);
+            v = conv(v, node_aty(a), f->pty[k - 1]);
         else if (t->k == K_FLT) /* the C promotions, for what '...' takes */
             v = conv(v, a->ty, t_f64);
         else if (a->lit)
@@ -485,7 +600,7 @@ static u32 gen_assign(Node *n)
     if (is(h, "=")) {
         u32 rv = gen(r);
         addr = lv_addr(l, &t);
-        v = conv(rv, r->ty, t);
+        v = conv(rv, node_aty(r), t);
         store(addr, t, v);
         return v;
     }
@@ -519,7 +634,7 @@ static u32 gen_icall(Node *n)
         *args++ = res;
     }
     for (k = 1; k < n->n; k++)
-        args[k - 1] = conv(gen(n->kid[k]), n->kid[k]->ty, ft->fty[k - 1]);
+        args[k - 1] = conv(gen(n->kid[k]), node_aty(n->kid[k]), ft->fty[k - 1]);
     v = ir_call(F, rt->k == K_REC ? IT_VOID : ity(rt), callee, argv, n->n - 1 + (res != 0), 0xffffffffU, 0);
     free(argv);
     return res ? res : v;
@@ -542,7 +657,10 @@ static u32 gen_list(Node *n)
     if (is(h, "?"))
         return gen_if(n);
     if (is(h, "@")) {
-        gen_loop(n);
+        if (n->i == 1)
+            gen_each(n);
+        else
+            gen_loop(n);
         return 0;
     }
     if (is(h, "^") && na <= 1) {
@@ -574,6 +692,24 @@ static u32 gen_list(Node *n)
         return norm(ir_ins(F, OP_NOT, ity(n->ty), gen(n->kid[1]), 0), n->ty);
     if (na == 1 && is(h, "!"))
         return ir_ins(F, OP_EQ, IT_I32, truth(gen(n->kid[1]), n->kid[1]->ty), ir_const(F, IT_I32, 0));
+    if (is(h, "[]") && (na == 1 || is(head(n->kid[2]), ".."))) {
+        /* a[lo..hi], a[]: the slice */
+        Node *a = n->kid[1];
+        Ty *at = node_aty(a);
+        u32 base = gen(a), lo, hi;
+        u64 esz = ty_size(n->ty->b);
+        if (a->ty->slice) {
+            hi = ir_load(F, IT_I64, M_64, ir_ins(F, OP_ADD, IT_I64, base, ir_const(F, IT_I64, 8)));
+            base = ir_load(F, IT_I64, M_64, base);
+        } else
+            hi = ir_const(F, IT_I64, at->k == K_ARR ? at->n : 0);
+        if (na == 1)
+            return mk_slice(n->ty, base, hi);
+        lo = conv(gen(n->kid[2]->kid[1]), n->kid[2]->kid[1]->ty, t_i64);
+        hi = conv(gen(n->kid[2]->kid[2]), n->kid[2]->kid[2]->ty, t_i64);
+        return mk_slice(n->ty, ir_ins(F, OP_ADD, IT_I64, base, ir_ins(F, OP_MUL, IT_I64, lo, ir_const(F, IT_I64, esz))),
+                        ir_ins(F, OP_SUB, IT_I64, hi, lo));
+    }
     if ((na == 1 && is(h, "*")) || is(h, "[]") || is(h, ".")) {
         Ty *t;
         u32 a = lv_addr(n, &t);
@@ -627,7 +763,7 @@ static u32 gen_list(Node *n)
         Ty *r = n->ty;
         clear(a, r);
         for (k = 1; k < n->n; k++) {
-            u32 fv = conv(gen(n->kid[k]), n->kid[k]->ty, r->fty[k - 1]);
+            u32 fv = conv(gen(n->kid[k]), node_aty(n->kid[k]), r->fty[k - 1]);
             store(r->foff[k - 1] ? ir_ins(F, OP_ADD, IT_I64, a, ir_const(F, IT_I64, r->foff[k - 1])) : a, r->fty[k - 1], fv);
         }
         return a;
