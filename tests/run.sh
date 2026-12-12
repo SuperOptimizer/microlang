@@ -45,5 +45,16 @@ for f in tests/err/*.ml; do
         pass=$((pass + 1))
     fi
 done
+# -g: line tables and variables, checked with gdb where there is one
+if command -v gdb > /dev/null 2>&1; then
+    if "$ML" -g -O0 tests/dbg/crash.ml -o "$T/crash" &&
+        gdb -q -batch -ex run -ex bt -ex "p t" "$T/crash" > "$T/gdb.out" 2>&1 &&
+        grep -q "sum (p=0x0) at tests/dbg/crash.ml:6" "$T/gdb.out" && grep -q "main () at tests/dbg/crash.ml:12" "$T/gdb.out" &&
+        grep -q '^\$1 = ' "$T/gdb.out"; then
+        pass=$((pass + 1))
+    else
+        bad dbg/crash "gdb does not see ml's lines and variables: $(tail -3 "$T/gdb.out" | tr '\n' ' ')"
+    fi
+fi
 echo "$pass passed, $fail failed"
 [ $fail -eq 0 ]

@@ -24,3 +24,5 @@ abstraction, with Python-like surface syntax over s-expressions.
 - Maps `[K]V` (Ty.map, check.c ty_map): the checker rewrites `d[k]` to `*_mat(&d k)`, `hs` to `_hsb`/`_hsi`, slice
   `==` to `_eqs`, and `@ e d` to a loop over `d.p[0..d.c]` skipping free places; those functions are ml, in the
   prelude (main.c). `has`, `dl`, `top` are in lib/std.ml.
+- -g: gen.c node_loc gives each node mcc's location (src_load's base + the byte's offset; gen() sets ir_loc),
+  dw_type gives each variable a C type of mcc's (type_init is called for it in main.c); run.sh checks with gdb.

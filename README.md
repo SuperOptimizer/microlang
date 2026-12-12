@@ -34,6 +34,7 @@ Programs with kernels link mcc's CUDA run time from beside that mcc; build it in
     ml --ir prog.ml          mcc's IR of each function, optimised
     ml --ptx k.ptx prog.ml   also the kernels' PTX, as text
     ml -O0 | -O1 | -O2       as mcc's
+    ml -g prog.ml            DWARF: gdb's breakpoints, backtraces and variables by ml's lines and names
 
 ## One syntax, two spellings
 
@@ -280,4 +281,4 @@ More are in `tests/`.
 
 ## Not there yet
 
-Macros that run code at compile time, arm64 targets, and debug information.
+Macros that run code at compile time, and arm64 targets.

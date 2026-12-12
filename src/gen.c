@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "ml.h"
+#include "cc.h"
 
 
 static Obj *O;
@@ -1097,7 +1098,93 @@ static u32 gen_gm(Node *n)
     return ir_load(F, IT_I64, M_64, p);
 }
 
+/* -g: where a node is, as mcc's locations are (its file's base, from src_load, and the byte's offset) */
+static SrcFile *dsrc[256];
+static u32 *dline[256], dnl[256];
+
+static u32 node_loc(Node *n)
+{
+    u32 f = n->file;
+    if (!opt_debug || !f || f >= ml_nfiles || !n->line)
+        return 0;
+    if (!dsrc[f]) {
+        SrcFile *s = src_load(ml_files[f]);
+        u32 cap = 64;
+        size_t k;
+        if (!s)
+            return 0;
+        dsrc[f] = s;
+        dline[f] = (u32 *)xmalloc(cap * sizeof(u32));
+        dline[f][0] = 0;
+        dnl[f] = 1;
+        for (k = 0; k < s->len; k++)
+            if (s->data[k] == '\n') {
+                if (dnl[f] == cap) {
+                    cap *= 2;
+                    dline[f] = (u32 *)xrealloc(dline[f], cap * sizeof(u32));
+                }
+                dline[f][dnl[f]++] = (u32)k + 1;
+            }
+    }
+    if (n->line > dnl[f])
+        return 0;
+    return dsrc[f]->base + dline[f][n->line - 1] + (n->col ? n->col - 1 : 0);
+}
+
+/* -g: an ml type as mcc's C type, for the debugger (a slice, a map, a lambda: the records they are) */
+static struct DwTy { Ty *t; Type *c; } *dtys;
+static u32 ndtys, capdtys;
+
+static Type *dw_type(Ty *t)
+{
+    u32 k;
+    Type *c;
+    switch (t->k) {
+    case K_VOID: return ty_void;
+    case K_INT: return t->sz == 1 ? ty_schar : t->sz == 2 ? ty_short : t->sz == 4 ? ty_int : ty_long;
+    case K_UINT: return t->sz == 1 ? ty_uchar : t->sz == 2 ? ty_ushort : t->sz == 4 ? ty_uint : ty_ulong;
+    case K_FLT: return t->sz == 4 ? ty_float : ty_double;
+    case K_PTR: return type_ptr(dw_type(t->b));
+    case K_ARR: return type_array(dw_type(t->b), t->n, 1);
+    case K_FN: return type_ptr(ty_void);
+    }
+    for (k = 0; k < ndtys; k++)
+        if (dtys[k].t == t)
+            return dtys[k].c;
+    c = type_record(TY_STRUCT, t->name);
+    if (ndtys == capdtys) {
+        capdtys = capdtys ? capdtys * 2 : 32;
+        dtys = (struct DwTy *)xrealloc(dtys, capdtys * sizeof *dtys);
+    }
+    dtys[ndtys].t = t;
+    dtys[ndtys++].c = c; /* (before its fields: a record may point to itself) */
+    {
+        Field *fs = (Field *)xmalloc((t->nf ? t->nf : 1) * sizeof(Field));
+        memset(fs, 0, (t->nf ? t->nf : 1) * sizeof(Field));
+        for (k = 0; k < t->nf; k++) {
+            fs[k].name = t->fname[k];
+            fs[k].ty = dw_type(t->fty[k]);
+            fs[k].next = k + 1 < t->nf ? &fs[k + 1] : 0;
+        }
+        type_layout(c, t->nf ? fs : 0, 0, 0);
+    }
+    return c;
+}
+
+static u32 gen_node(Node *n);
+
+/* n's value; its instructions are given its place in the source (-g) */
 static u32 gen(Node *n)
+{
+    u32 old = ir_loc, l = n->k == N_LIST ? node_loc(n) : 0, v;
+    if (l)
+        ir_loc = l;
+    v = gen_node(n);
+    ir_loc = old;
+    return v;
+}
+
+static u32 gen_node(Node *n)
 {
     if (!F->cur)
         return 0; /* (after ^, br, co: nothing more is made until the next block) */
@@ -1243,6 +1330,10 @@ static void gen_body(Fn *f)
     F->cur = ir_new_block(F);
     F->name = intern_str(f->name);
     F->sym = fn_sym(f);
+    if (opt_debug) {
+        ir_loc = node_loc(d);
+        dwarf_func_loc(F->sym, ir_loc, 0);
+    }
     F->ret_ty = (u8)(f->ret->k == K_REC ? IT_VOID : ity(f->ret));
     sret = f->ret->k == K_REC ? ir_add_param(F, IT_I64) : 0;
     cur_env = f->ncap ? ir_add_param(F, IT_I64) : 0;
@@ -1262,6 +1353,8 @@ static void gen_body(Fn *f)
             ir_store(F, M_64, ir_slot_addr(F, v->slot, 0), heap(ty_size(v->ty)));
         } else
             v->slot = new_slot(v->ty);
+        if (opt_debug && v->name != intern_cstr(" "))
+            dwarf_var(F->sym, v->name, dw_type(v->ty), v->slot, v->param, v->boxed, node_loc(d));
         if (v->param) {
             u32 p = ir_add_param(F, ity(v->ty));
             if (v->ty->k == K_PTR && opt_alias_roots())
@@ -1292,6 +1385,7 @@ static void gen_body(Fn *f)
 static void gen_fn(Fn *f, int dump_ir)
 {
     gen_body(f);
+    ir_loc = 0;
     opt_run(F);
     if (dump_ir) {
         ir_dump(F);

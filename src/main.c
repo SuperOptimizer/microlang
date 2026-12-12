@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "ml.h"
+#include "cc.h"
 
 /* what mcc's driver (its main.c, not linked here) defines for the rest of it */
 int opt_san, opt_san_trap, opt_san_norecover = SAN_UNREACH | SAN_RETURN | SAN_ADDRESS;
@@ -265,7 +266,7 @@ static void load(const char *path, Node *at, Node *out)
 
 static void usage(void)
 {
-    fprintf(stderr, "usage: ml [-c | -r | --sx | --ex | --ir] [-o out] [--ptx file.ptx] [-O0|-O1|-O2] file.ml [args for -r]\n");
+    fprintf(stderr, "usage: ml [-c | -r | --sx | --ex | --ir] [-o out] [--ptx file.ptx] [-O0|-O1|-O2] [-g] file.ml [args for -r]\n");
     exit(2);
 }
 
@@ -306,6 +307,8 @@ int main(int argc, char **argv)
             opt_ptx_out = argv[++i]; /* the kernels' PTX, as text */
         else if (strcmp(a, "-o") == 0 && i + 1 < argc)
             out = argv[++i];
+        else if (strcmp(a, "-g") == 0)
+            opt_debug = 1; /* line tables: a debugger's breakpoints and backtraces by ml's lines */
         else if (strcmp(a, "-O0") == 0)
             opt_level = 0;
         else if (strcmp(a, "-O1") == 0)
@@ -372,9 +375,16 @@ int main(int argc, char **argv)
         return 1;
     }
     o = obj_new(in);
+    if (opt_debug) {
+        static Arena types; /* (mcc's C types: the debugger's names of ml's) */
+        type_init(&types);
+        dwarf_reset(in);
+    }
     gpu = gen_program(all, o, dump_ir);
     if (dump_ir)
         return 0;
+    if (opt_debug)
+        dwarf_finish(o);
     memset(&b, 0, sizeof b);
     elf_write_obj(&b, o);
     if (compile_only) {
