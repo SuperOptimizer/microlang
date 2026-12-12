@@ -45,6 +45,27 @@ sort s =
         j -= g
       s[j] = t
     g /= 2
+# sb s f: sorted by f of each, ascending, in place; stable (equal keys keep their order): sb s \x: -x.v puts the
+# greatest v first. A merge sort, through a buffer as long as s
+sb s f =
+  ? s.n < 2: ^
+  b = s
+  b.p = malloc(s.n*sz(s[0]))
+  w = 1
+  @ w < s.n
+    @ lo 0..s.n..2*w
+      m = ? lo+w < s.n lo+w s.n
+      hi = ? lo+2*w < s.n lo+2*w s.n
+      i = lo
+      j = m
+      @ k lo..hi
+        a = j >= hi || (i < m && !(f(s[j]) < f(s[i])))
+        b[k] = ? a s[i] s[j]
+        i += a
+        j += 1-a
+    memcpy s.p b.p s.n*sz(s[0])
+    w *= 2
+  free b.p
 mac sw a b =
   t_ = a
   a = b

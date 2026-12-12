@@ -225,7 +225,7 @@ compiled for the device too.
       sync
 
 **The library.** `use std` (`lib/std.ml`, or `ML_LIB`): `each s f`, `map s f` (in place), `fold s acc f`, `sum`,
-`mn`, `mx`, `cnt s f`, `any s f`, `all s f`, `find s v` (an index or -1), `fill s v`, `iota`, `rev`, `sort`, `tab n f` (a new slice of f(0) .. f(n-1)), and the
+`mn`, `mx`, `cnt s f`, `any s f`, `all s f`, `find s v` (an index or -1), `fill s v`, `iota`, `rev`, `sort`, `sb s f` (stable, by a key: `sb s \x: -x.v`), `tab n f` (a new slice of f(0) .. f(n-1)), and the
 macro `sw a b`. They take slices; an array given to an untyped parameter is a slice of all of it. `push &s v` and
 `pop(&s)` grow and shrink a slice (start with `s:[]T`; it is realloc'd at powers of two). `rdi`, `rdf` read a
 number from stdin, `rdl` a line as a new `[]u8`, `rda` all of stdin, `ls` its lines (`@ l ls: ...`); `eof` is 1
