@@ -77,6 +77,21 @@ Precedence, lowest first: `= += -= *= /= %= &= |= ^= <<= >>=` (right to left), `
 
 ## The language
 
+**Scripts.** A file without a `main` whose top level has statements is a script: they are `main`'s body, in
+order, and their variables are `main`'s (`name = expr` there is an assignment, not a function), unless a function
+of the file uses one; then it stays a global.
+
+    n = 100000
+    s:*u8 = calloc n 1
+    c = 0
+    @ i 2..n
+      ? s[i]: co
+      c += 1
+      @ j i*i..n..i: s[j] = 1
+    pr c
+
+On the same programs ml takes about 0.4 of C's tokens and 0.8 of Python's (`bench/tokens`).
+
 **Top level.** `name params = body` defines a function, `name = constant` a global, `name:T` a zero global,
 `rec Name field:T ...` a record, `mac name params = template` a macro, `use name` (or `use "path"`) the
 definitions of `name.ml` beside the file (each file once), `ext name:T params` declares a C function. A function's body is the rest of its line or the lines indented under
@@ -100,7 +115,7 @@ ceremony.
 | --- | --- |
 | `? c a b`, `? c1 a c2 b e` | if / elif / else; a value when there is an else |
 | `@ c body...` | while |
-| `@ i a..b body...` | for i from a up to b-1 |
+| `@ i a..b body...`, `@ i a..b..s` | for i from a up to b-1 (by s; a step below 0 counts down, while i > b) |
 | `@ x s body...` | for each element of an array or slice (x new, or s plainly one) |
 | `br`, `co` | break, continue |
 | `^e`, `^` | return |

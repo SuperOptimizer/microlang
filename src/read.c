@@ -808,6 +808,7 @@ static Node *convert(Line *L, int top, Node **tail)
                 else
                     for (j = 0; j < nk; j++)
                         node_add(fn, kv[j]);
+                fn->op = (u8)(eq == 1 && rhs && !g); /* (name = expr: in a script, a statement; see main.c script) */
                 free(kids.v);
                 *tail = 0;
                 return fn;

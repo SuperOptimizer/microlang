@@ -62,6 +62,93 @@ static const char *const prelude[] = {
 
 /* The top-level forms of the file at path into out, a file it uses (use name, use "path") in its place, each file
    once; a used file's name is taken from where the file that uses it is */
+static int mentions(Node *n, u32 sym)
+{
+    u32 k;
+    if (n->k == N_SYM)
+        return n->sym == sym;
+    for (k = 0; n->k == N_LIST && k < n->n; k++)
+        if (mentions(n->kid[k], sym))
+            return 1;
+    return 0;
+}
+
+static u32 decl_sym(Node *n);
+
+/* whether a function (or kernel, or macro) of defs uses sym as a name of the file's: not as a parameter of its own */
+static int uses_name(Node *defs, u32 sym)
+{
+    u32 k, j;
+    for (k = 0; k < defs->n; k++) {
+        Node *d = defs->kid[k];
+        int param = 0;
+        if (d->n >= 3 && d->kid[2]->k == N_LIST)
+            for (j = 0; j < d->kid[2]->n; j++)
+                param |= decl_sym(d->kid[2]->kid[j]) == sym ||
+                         (d->kid[2]->kid[j]->k == N_LIST && d->kid[2]->kid[j]->n == 2 && decl_sym(d->kid[2]->kid[j]->kid[1]) == sym);
+        if (!param && mentions(d, sym) && decl_sym(d->kid[1]) != sym)
+            return 1;
+    }
+    return 0;
+}
+
+static u32 decl_sym(Node *n)
+{
+    if (n->k == N_SYM)
+        return n->sym;
+    if (n->k == N_LIST && n->n == 3 && is_sym(n->kid[0], ":") && n->kid[1]->k == N_SYM)
+        return n->kid[1]->sym;
+    return 0;
+}
+
+/* A file of statements is a script: without a main of its own, what is not a definition is main's body, in order.
+   name = expr there is an assignment (not a function of no parameters), and name = constant and name:T are main's
+   variables, unless a function of the file uses them (then they stay globals). */
+static Node *script(Node *top)
+{
+    Node *out = node_list(1, 1), *body = 0, *fns_ = node_list(1, 1);
+    u32 k;
+    for (k = 0; k < top->n; k++) {
+        Node *n = top->kid[k];
+        if (n->k == N_LIST && n->n >= 2 && (is_sym(n->kid[0], "fn") || is_sym(n->kid[0], "gpu")) && decl_sym(n->kid[1]) &&
+            intern_cstr("main") == decl_sym(n->kid[1]))
+            return top;
+        if (n->k == N_LIST && n->n && (is_sym(n->kid[0], "fn") || is_sym(n->kid[0], "gpu") || is_sym(n->kid[0], "mac")) && !n->op)
+            node_add(fns_, n);
+    }
+    for (k = 0; k < top->n; k++) {
+        Node *n = top->kid[k], *h = n->k == N_LIST && n->n ? n->kid[0] : 0;
+        Node *st = 0;
+        if (h && is_sym(h, "fn") && n->op && n->n == 4 && n->kid[2]->k == N_LIST && n->kid[2]->n == 0 &&
+            !uses_name(fns_, decl_sym(n->kid[1]))) {
+            st = node_list(n->line, n->col); /* name = expr */
+            node_add(st, node_sym("=", n->line, n->col));
+            node_add(st, n->kid[1]);
+            node_add(st, n->kid[3]);
+        } else if (h && (is_sym(h, "=") || is_sym(h, ":")) && n->n == 3 && decl_sym(is_sym(h, ":") ? n : n->kid[1])) {
+            if (!uses_name(fns_, decl_sym(is_sym(h, ":") ? n : n->kid[1])))
+                st = n;
+        } else if (!(h && (is_sym(h, "fn") || is_sym(h, "gpu") || is_sym(h, "rec") || is_sym(h, "mac") || is_sym(h, "ext") ||
+                           is_sym(h, "use"))))
+            st = n;
+        if (!st) {
+            node_add(out, n);
+            continue;
+        }
+        if (!body) {
+            body = node_list(n->line, n->col);
+            node_add(body, node_sym("fn", n->line, n->col));
+            node_add(body, node_sym("main", n->line, n->col));
+            node_add(body, node_list(n->line, n->col));
+        }
+        node_add(body, st);
+    }
+    if (!body)
+        return top;
+    node_add(out, body);
+    return out;
+}
+
 #ifndef ML_LIB
 #define ML_LIB ""
 #endif
@@ -101,6 +188,8 @@ static void load(const char *path, Node *at, Node *out)
     ml_files[ml_nfiles] = src_name = path;
     ml_cur_file = ml_nfiles++;
     top = ml_read(text, len);
+    if (!at)
+        top = script(top); /* (the program's own file) */
     ml_cur_file = prev;
     src_name = prev_name;
     for (k = 0; k < top->n; k++) {
@@ -215,7 +304,7 @@ int main(int argc, char **argv)
         }
         ml_files[1] = src_name = in;
         ml_cur_file = ml_nfiles++;
-        top = ml_read((const char *)text, len);
+        top = script(ml_read((const char *)text, len));
     } else
         load(in, 0, top);
     if (sx == 2)

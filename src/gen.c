@@ -386,7 +386,8 @@ static void gen_loop(Node *n)
     u32 end_slot = 0;
     Var *iv = 0;
     Ty *it = 0;
-    int is_for = n->n >= 3 && n->kid[1]->k == N_SYM && is(head(n->kid[2]), "..") && n->kid[2]->n == 3 && n->kid[2]->ty;
+    int is_for = n->n >= 3 && n->kid[1]->k == N_SYM && is(head(n->kid[2]), "..") && n->kid[2]->n >= 3 && n->kid[2]->ty;
+    u32 step_slot = 0;
     if (is_for) {
         Node *r = n->kid[2];
         iv = n->kid[1]->var;
@@ -394,6 +395,10 @@ static void gen_loop(Node *n)
         store(var_addr(iv), it, conv(gen(r->kid[1]), r->kid[1]->ty, it));
         end_slot = new_slot(it);
         store(ir_slot_addr(F, end_slot, 0), it, conv(gen(r->kid[2]), r->kid[2]->ty, it));
+        if (r->n == 4) { /* a step, evaluated once */
+            step_slot = new_slot(it);
+            store(ir_slot_addr(F, step_slot, 0), it, conv(gen(r->kid[3]), r->kid[3]->ty, it));
+        }
         step = ir_new_block(F);
         body_from = 3;
     } else
@@ -402,7 +407,14 @@ static void gen_loop(Node *n)
     F->cur = headb;
     if (is_for) {
         u32 i = load(var_addr(iv), it), e = load(ir_slot_addr(F, end_slot, 0), it);
-        ir_br(F, ir_ins(F, it->k == K_INT ? OP_SLT : OP_ULT, IT_I32, i, e), body, exit_);
+        u32 cond = ir_ins(F, it->k == K_INT ? OP_SLT : OP_ULT, IT_I32, i, e);
+        if (step_slot && it->k == K_INT) { /* a step below 0 counts down: while i > b */
+            u32 s = load(ir_slot_addr(F, step_slot, 0), it), up = ir_ins(F, OP_SGT, IT_I32, s, zero(it));
+            u32 down = ir_ins(F, OP_SGT, IT_I32, i, e);
+            cond = ir_ins(F, OP_OR, IT_I32, ir_ins(F, OP_AND, IT_I32, up, cond),
+                          ir_ins(F, OP_AND, IT_I32, ir_ins(F, OP_XOR, IT_I32, up, ir_const(F, IT_I32, 1)), down));
+        }
+        ir_br(F, cond, body, exit_);
     } else
         ir_br(F, truth(gen(n->kid[1]), n->kid[1]->ty), body, exit_);
     F->cur = body;
@@ -413,7 +425,8 @@ static void gen_loop(Node *n)
     if (is_for) {
         ir_jmp(F, step);
         F->cur = step;
-        store(var_addr(iv), it, arith("+", load(var_addr(iv), it), ir_const(F, ity(it), 1), it));
+        store(var_addr(iv), it, arith("+", load(var_addr(iv), it),
+                                      step_slot ? load(ir_slot_addr(F, step_slot, 0), it) : ir_const(F, ity(it), 1), it));
     }
     ir_jmp(F, headb);
     F->cur = exit_;

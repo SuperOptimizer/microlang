@@ -735,9 +735,21 @@ static Ty *chk_list(Cx *c, Node *n)
         if (na < 1)
             ml_error(n, "@ needs a condition");
         c->loop++;
-        if (na >= 2 && n->kid[1]->k == N_SYM && head(n->kid[2]) && strcmp(head(n->kid[2]), "..") == 0 && n->kid[2]->n == 3) {
+        if (na >= 2 && n->kid[1]->k == N_SYM && head(n->kid[2]) && strcmp(head(n->kid[2]), "..") == 0 &&
+            (n->kid[2]->n == 3 || n->kid[2]->n == 4)) {
             Node *r = n->kid[2], *i = n->kid[1];
             Ty *t;
+            if (r->n == 3 && head(r->kid[1]) && strcmp(head(r->kid[1]), "..") == 0 && r->kid[1]->n == 3) {
+                /* a..b..s, read as ((a..b)..s): from a below b by s, (.. a b s) */
+                Node *ab = r->kid[1], *s = r->kid[2];
+                r->kid[1] = ab->kid[1];
+                r->kid[2] = ab->kid[2];
+                node_add(r, s);
+            }
+            if (r->n == 4) {
+                chk(c, r->kid[3]);
+                need_int(r->kid[3]);
+            }
             chk(c, r->kid[1]);
             chk(c, r->kid[2]);
             need_int(r->kid[1]);
