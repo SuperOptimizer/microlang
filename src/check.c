@@ -502,6 +502,7 @@ typedef struct Cx {
 static Ty *chk(Cx *c, Node *n);
 static Ty *elementwise(Cx *c, Node *n, const char *h, int inplace);
 static int ew_of(Cx *c, Node *e);
+static Fn *ew_fn(Cx *c, Node *e);
 static Ty *fn_ret(Fn *f);
 static Fn *fn_add(u32 name, Node *at);
 static void declare_params(Fn *f, Node *list, u32 from, int is_ext);
@@ -1517,6 +1518,8 @@ static Ty *chk_list(Cx *c, Node *n)
             return set(n, r, 0);
         }
     }
+    if (ew_fn(c, n) && ew_of(c, n)) /* f of each element */
+        return elementwise(c, n, h, 0);
     return chk_call(c, n);
 }
 
@@ -1545,23 +1548,82 @@ static int ew_op(const char *h)
     return 0;
 }
 
-/* whether e is an operation of slices (when checked) */
+/* f(args) where f takes numbers (every parameter typed, a fixed number of them) */
+static Fn *ew_fn(Cx *c, Node *e)
+{
+    Fn *f;
+    if (e->k != N_LIST || e->n < 2 || e->kid[0]->k != N_SYM || e->kid[0]->op || lookup(c->fn, e->kid[0]->sym))
+        return 0;
+    f = fn_find(e->kid[0]->sym);
+    return f && !f->kernel && !f->variadic && !f->untyped && f->nparams == e->n - 1 ? f : 0;
+}
+
+static int ew_form(Cx *c, Node *e)
+{
+    return (ew_op(head(e)) && e->n >= 2) || ew_fn(c, e);
+}
+
+/* whether an argument of A, to a parameter of P, is mapped: a slice of what P takes */
+static int ew_map(Ty *P, Ty *A)
+{
+    Ty *E = A->b;
+    return A->slice && A != P && ((ty_isnum(P) && ty_isnum(E)) || P == E || (P->k == K_PTR && E->k == K_PTR));
+}
+
+static int ew_arg(Cx *c, Ty *P, Node *a)
+{
+    return ew_form(c, a) ? ew_of(c, a) && !P->slice : ew_map(P, chk(c, a));
+}
+
+/* whether e is an operation, or a call of a function of numbers, on slices (when checked) */
 static int ew_of(Cx *c, Node *e)
 {
+    Fn *f;
     u32 k;
-    if (!ew_op(head(e)) || e->n < 2)
+    if (ew_op(head(e)) && e->n >= 2) {
+        for (k = 1; k < e->n; k++) /* (an operation within is looked into, not checked: checked, it would be made a slice) */
+            if (ew_form(c, e->kid[k]) ? ew_of(c, e->kid[k]) : chk(c, e->kid[k])->slice)
+                return 1;
         return 0;
-    for (k = 1; k < e->n; k++) /* (an operation within is looked into, not checked: checked, it would be made a slice) */
-        if (ew_op(head(e->kid[k])) && e->kid[k]->n >= 2 ? ew_of(c, e->kid[k]) : chk(c, e->kid[k])->slice)
-            return 1;
+    }
+    if ((f = ew_fn(c, e)) != 0)
+        for (k = 1; k < e->n; k++)
+            if (ew_arg(c, f->pty[k - 1], e->kid[k]))
+                return 1;
     return 0;
 }
 
-/* e for element i (_iK): its leaves bound in d, the length in *len; *t its type */
+/* e evaluated once, before the loop: _sK */
+static Node *ew_bind(Cx *c, Node *e, Node *d)
+{
+    Node *s = ew_sym(e, "_s%u", ew_count++);
+    chk(c, e);
+    need_value(e);
+    node_add(d, form(e, "=", s, e));
+    return ew_sym(e, "_s%u", ew_count - 1);
+}
+
+/* e for element i (_iK): its leaves bound in d, the length in _nK (*len set once there is one); *t its type */
 static Node *ew_elem(Cx *c, Node *e, Node *d, u32 k, Node **len, Ty **t, int *lit)
 {
     Node *s, *r;
     Ty *te;
+    Fn *f;
+    if (ew_of(c, e) && !(ew_op(head(e)) && e->n >= 2)) { /* f(..): f of each, its other arguments evaluated once */
+        u32 j;
+        Ty *tj;
+        int lj;
+        f = ew_fn(c, e);
+        r = node_list(e->line, e->col);
+        node_add(r, node_sym(intern_str(f->name), e->line, e->col));
+        for (j = 1; j < e->n; j++)
+            node_add(r, ew_arg(c, f->pty[j - 1], e->kid[j]) ? ew_elem(c, e->kid[j], d, k, len, &tj, &lj) : ew_bind(c, e->kid[j], d));
+        *t = fn_ret(f);
+        *lit = 0;
+        if (*t == t_void)
+            ml_error(e, "'%s' gives nothing to make a slice of", intern_str(f->name));
+        return r;
+    }
     if (ew_of(c, e)) {
         const char *h = head(e);
         u32 j;
@@ -1571,42 +1633,37 @@ static Node *ew_elem(Cx *c, Node *e, Node *d, u32 k, Node **len, Ty **t, int *li
             Ty *tj;
             int lj;
             node_add(r, ew_elem(c, e->kid[j], d, k, len, &tj, &lj));
-            if (j == 1 || h[0] == '<' || h[0] == '>') {
-                if (j == 1)
-                    *t = tj, *lit = lj;
-            } else {
+            if (!ty_isnum(tj))
+                ml_error(e, "'%s' of %s", h, tyname(tj));
+            if (j == 1)
+                *t = tj, *lit = lj;
+            else if (h[0] != '<' && h[0] != '>') { /* (a shift has its left operand's type) */
                 *t = ty_unify(*t, *lit, tj, lj);
                 *lit = *lit && lj;
             }
         }
-        if (!ty_isnum(*t))
-            ml_error(e, "'%s' of %s", h, tyname(*t));
         return r;
     }
-    te = chk(c, e);
-    need_value(e);
-    s = ew_sym(e, "_s%u", ew_count++);
-    node_add(d, form(e, "=", s, e));
+    s = ew_bind(c, e, d);
+    te = e->ty;
     if (!te->slice) {
         if (!ty_isnum(te))
             ml_error(e, "element by element with %s", tyname(te));
         *t = te;
         *lit = e->lit;
-        return ew_sym(e, "_s%u", ew_count - 1);
+        return s;
     }
-    if (!ty_isnum(te->b))
-        ml_error(e, "element by element with %s", tyname(te));
     *t = te->b;
     *lit = 0;
-    r = form(e, ".", ew_sym(e, "_s%u", ew_count - 1), ew_sym(e, "n", 0));
+    r = form(e, ".", s, ew_sym(e, "n", 0));
     if (*len) { /* _nK: the shortest's length so far */
-        Node *q = form(e, "?", form(e, "<", r, ew_sym(e, "_n%u", k)), form(e, ".", ew_sym(e, "_s%u", ew_count - 1), ew_sym(e, "n", 0)));
+        Node *q = form(e, "?", form(e, "<", r, ew_sym(e, "_n%u", k)), form(e, ".", node_copy(s), ew_sym(e, "n", 0)));
         node_add(q, ew_sym(e, "_n%u", k));
         r = q;
     }
     node_add(d, form(e, "=", ew_sym(e, "_n%u", k), r));
     *len = d;
-    return form(e, "[]", ew_sym(e, "_s%u", ew_count - 1), ew_sym(e, "_i%u", k));
+    return form(e, "[]", node_copy(s), ew_sym(e, "_i%u", k));
 }
 
 static Ty *elementwise(Cx *c, Node *n, const char *h, int inplace)

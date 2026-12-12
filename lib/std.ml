@@ -133,12 +133,12 @@ sc s c =
       a = i+1
   r
 ext strtod:f s:*u8 e:**u8
-pf s =
+pf s:[]u8 =
   b:[64]u8
   n = ? s.n < 63 s.n 63
   memcpy &b s.p n
   strtod &b 0
-pi s =
+pi s:[]u8 =
   i = 0
   @ i < s.n && s[i] == ' ': i += 1
   g = ? i < s.n && s[i] == '-' 1 0

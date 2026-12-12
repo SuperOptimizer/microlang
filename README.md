@@ -91,7 +91,7 @@ and `name =` over an indented block are functions of no parameters), unless a fu
       @ j i*i..n..i: s[j] = 1
     pr c
 
-On the same programs ml takes about 0.28 of C's tokens and 0.74 of Python's (`bench/tokens`).
+On the same programs ml takes about 0.27 of C's tokens and 0.72 of Python's (`bench/tokens`).
 
 **Top level.** `name params = body` defines a function, `name = constant` a global, `name:T` a zero global,
 `rec Name field:T ...` a record, `mac name params = template` a macro, `use name` (or `use "path"`) the
@@ -169,7 +169,10 @@ wanted, and a `*u8` to C. `hs x` hashes a number or what a slice holds (a `u64`)
 `+ - * / % & | ^ << >>` with a slice (of numbers) on either side work element by element, a number on the other side
 standing for each element: `a*b + 1` is a new slice (`mk`, of the shorter's length), `-s` is `0 - s`, and `s += t`,
 `s *= 2` ... change `s` in place. A whole expression is one loop, as one would write it (so mcc vectorises it),
-its numbers evaluated once: `(a*b + c) / 2` makes one slice, `s += t*k` none; `sum(a*b)` is a dot product. An array takes part as `a[]` (`a + 1` of an array is still an address).
+its numbers evaluated once: `(a*b + c) / 2` makes one slice, `s += t*k` none; `sum(a*b)` is a dot product.
+A function whose parameters are all typed, called with a slice of what a parameter takes, is called for each
+element, into a new slice, the same way: `sqrt(v)`, `pf(ls)` (the numbers on stdin's lines), `cl(a*3 a 20)`
+(slices side by side, numbers for every element), `exp(v - mx(v))`. An array takes part as `a[]` (`a + 1` of an array is still an address).
 
     sum s:[]i =
       t = 0

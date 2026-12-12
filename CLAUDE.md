@@ -33,3 +33,4 @@ abstraction, with Python-like surface syntax over s-expressions.
 - Element-wise slice arithmetic: check.c elementwise() rewrites an expression of + - * ... with a slice in it (ew_of,
   which must not check the operations within: checked, they become slices) to one loop: ew_elem binds each leaf to
   a temporary `_sK`, `_nK` the shortest length; `s op= e` is the loop in place.
+  A call of a function of typed parameters with a slice of what one takes (ew_fn, ew_map) maps it the same way.

@@ -1,4 +1,4 @@
-# expect: element by element with []P
+# expect: '+' of P
 rec P x:f y:f
 ps:[]P
 pr ps + 1
