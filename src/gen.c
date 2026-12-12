@@ -661,7 +661,7 @@ static void gen_pr(Node *n, int nl)
         Node *a = n->kid[k];
         Ty *at = node_aty(a);
         u32 v = gen(a);
-        if (k > 1)
+        if (k > 1 && nl) /* (pr's are spaced; fm's joined) */
             buf_u8(&fmt, ' ');
         if (at->slice && (at->b == t_u8 || at->b == t_i8)) { /* []u8: its bytes, as text */
             buf_put(&fmt, "%.*s", 4);

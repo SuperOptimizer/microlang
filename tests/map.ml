@@ -11,7 +11,7 @@ t = fm "cat"
 w[t] += 2
 w["the"] += 1
 pr w["the"] w["cat"] w.n
-pr "ab"[0..2] == "ab" fm(1 2) != "1 2" hs("x"[0..1]) == hs(fm("x")) hs(5) == hs(5:i8)
+pr "ab"[0..2] == "ab" fm(1 " " 2) != "1 2" hs("x"[0..1]) == hs(fm("x")) hs(5) == hs(5:i8)
 # against a Python dict: 200000 random inserts, deletions, lookups
 e:[i]i
 x:u = 12345

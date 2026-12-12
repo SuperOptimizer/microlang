@@ -17,5 +17,5 @@ ev s =
   st[0]
 @ e ["3 4 + 2 *" "10 2 - 3 max" "1 2 3 4 + + +"]: pr e ev(e)
 r:[]u8
-@ i 0..3: r = cat(r fm(i ";"))
+@ i 0..3: r = cat(r fm(i " ;"))
 pr r

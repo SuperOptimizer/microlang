@@ -21,4 +21,4 @@ qs ps \a b: a.a < b.a
 v = [5 3 9 1 7]
 qs v \a b: a > b
 pr v
-pr fm(1.5 2.25e10) 1/3.0
+pr fm(1.5 " " 2.25e10) 1/3.0
