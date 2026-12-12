@@ -481,9 +481,10 @@ static u32 fn_sym(Fn *f)
 {
     if (!f->sym) {
         char b[160];
-        if (f->shared) /* name.file: another file has a function of its name */
-            sprintf(b, "%.140s.%u", intern_str(f->name), (unsigned)f->file);
-        f->sym = obj_named_sym(O, f->shared ? intern_cstr(b) : f->name);
+        int own = f->shared && f->file > 1; /* name$file: a library's, when another file has a function of its name */
+        if (own)
+            sprintf(b, "%.140s$%u", intern_str(f->name), (unsigned)f->file);
+        f->sym = obj_named_sym(O, own ? intern_cstr(b) : f->name);
         O->syms[f->sym].global = (u8)!f->lambda;
     }
     return f->sym;
@@ -1344,7 +1345,12 @@ static void gen_global(Var *v, Node *init)
     if (size >= 16)
         al = al < 8 ? 8 : al;
     v->made = 1;
-    v->sym = obj_named_sym(O, v->name);
+    if (v->file > 1) { /* a library's: name$file (the program may have one of its name) */
+        char b[160];
+        sprintf(b, "%.140s$%u", intern_str(v->name), (unsigned)v->file);
+        v->sym = obj_named_sym(O, intern_cstr(b));
+    } else
+        v->sym = obj_named_sym(O, v->name);
     O->syms[v->sym].global = 1;
     if (!init) {
         sec = SEC_BSS;
@@ -1562,8 +1568,17 @@ int gen_program(Node *top, Obj *o, int dump_ir)
         kernels |= f->kernel;
     if (kernels && !dump_ir)
         gen_device();
-    /* callees before their callers, so that mcc can put them in line (it inlines what it has already compiled) */
-    for (f = fns; f; f = f->next)
+    /* callees before their callers, so that mcc can put them in line (it inlines what it has already compiled); of a
+       program, what main reaches (and what globals are given), of an object without a main every function */
+    for (f = fns; f && !(f->name == intern_cstr("main") && f->state == 2 && !f->ext); f = f->next)
+        ;
+    if (f) {
+        for (k = 0; k < top->n; k++)
+            if (is(head(top->kid[k]), "=") && top->kid[k]->var)
+                gen_callees(top->kid[k]->kid[2], dump_ir);
         gen_in_order(f, dump_ir);
+    } else
+        for (f = fns; f; f = f->next)
+            gen_in_order(f, dump_ir);
     return kernels || gpu_used;
 }

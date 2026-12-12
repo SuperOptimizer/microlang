@@ -91,7 +91,7 @@ and `name =` over an indented block are functions of no parameters), unless a fu
       @ j i*i..n..i: s[j] = 1
     pr c
 
-On the same programs ml takes about 0.27 of C's tokens and 0.72 of Python's (`bench/tokens`).
+On the same programs ml takes about 0.26 of C's tokens and 0.69 of Python's (`bench/tokens`).
 
 **Top level.** `name params = body` defines a function, `name = constant` a global, `name:T` a zero global,
 `rec Name field:T ...` a record, `mac name params = template` a macro, `use name` (or `use "path"`) the
@@ -185,11 +185,10 @@ argument mapped. An array takes part as `a[]` (`a + 1` of an array is still an a
 
 **Maps.** `[K]V` maps keys `K` (a number, a pointer or a slice) to values `V`; a variable of one starts empty.
 `d[k]` is k's value as a place (`d[k] += 1`), made, zeroed, when k is not there. `d.n` is how many keys there are;
-`@ e d` visits the entries (copies; `e.k`, `e.v`) in no set order; `pr` prints `{k:v k:v}`. With `use std`:
+`@ e d` visits the entries (copies; `e.k`, `e.v`) in no set order; `pr` prints `{k:v k:v}`. With std:
 `has d k` asks without making k, `dl &d k` takes it out, `top d` is the entry of greatest value. A map is a hash
 table, open addressing with linear probing (`lib/std.ml` and the prelude in `src/main.c` hold its code, in ml).
 
-    use std
     c:[[]u8]i
     @ w sp(rda): c[w] += 1
     t = top(c)
@@ -238,7 +237,8 @@ compiled for the device too.
       go red (n+255)/256 256 p n out
       sync
 
-**The library.** `use std` (`lib/std.ml`, or `ML_LIB`): `each s f`, `map s f` (in place), `fold s acc f`, `sum`,
+**The library.** std (`lib/std.ml`, or `ML_LIB`) is used by every program, as if it began with `use std` (only what
+is called is compiled; a program's own definitions of its names are the program's): `each s f`, `map s f` (in place), `fold s acc f`, `sum`,
 `mn`, `mx`, `cnt s f`, `any s f`, `all s f`, `find s v` (an index or -1), `fill s v`, `iota`, `rev`, `sort`, `sb s f` (stable, by a key: `sb s \x: -x.v`), `tab n f` (a new slice of f(0) .. f(n-1)),
 `mp s f` (a new slice of f(x) for each x), `fl s f` (a new slice of the x for which f(x)), and the
 macro `sw a b`. They take slices; an array given to an untyped parameter is a slice of all of it. `push &s v` and
@@ -248,7 +248,6 @@ once input ran out. Text is `[]u8`: `cs p` makes one of a C string, `sp s` split
 each `c` (slices of it), `pi s` and `pf s` read the number it begins with, `eq a b` and `cat a b` compare and join
 any two slices. `has`, `dl`, `ks` (the keys, a new slice), `top` are for maps.
 
-    use std
     main =
       a:[8]i
       iota a

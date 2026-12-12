@@ -477,9 +477,22 @@ static Var *var_find(Fn *f, u32 name)
     for (v = f ? f->vars : 0; v; v = v->next)
         if (v->name == name)
             return v;
+    for (v = globals; v; v = v->next) /* (its own file's first) */
+        if (v->name == name && f && f->def && f->def->file == v->file)
+            return v;
     for (v = globals; v; v = v->next)
         if (v->name == name && (!f || !f->def || f->def->file == v->file || ml_deps[f->def->file][v->file >> 3] >> (v->file & 7) & 1))
             return v; /* (a function sees the globals of its file and of what that uses, not of what uses it) */
+    return 0;
+}
+
+/* the global of a name a file defines */
+static Var *glob_in(u32 name, u32 file)
+{
+    Var *v;
+    for (v = globals; v; v = v->next)
+        if (v->name == name && v->file == file)
+            return v;
     return 0;
 }
 
@@ -750,7 +763,7 @@ static Fn *instance_of(Fn *f, Ty **ts, Node *at)
     buf_put(&nm, intern_str(f->name), strlen(intern_str(f->name)));
     if (f->shared) {
         char fb[16];
-        sprintf(fb, ".%u", (unsigned)f->file);
+        sprintf(fb, "$%u", (unsigned)f->file);
         buf_put(&nm, fb, strlen(fb));
     }
     buf_put(&nm, "_", 1);
@@ -1294,7 +1307,7 @@ static Ty *chk_list(Cx *c, Node *n)
         Var *v;
         chk(c, n->kid[2]);
         name = decl_name(n->kid[1], &t, 0);
-        v = var_find(0, name);
+        v = glob_in(name, n->file);
         if (!v) {
             v = var_new(&globals, name, t ? t : declared_type(n->kid[2]));
             v->global = 1;
@@ -2090,7 +2103,7 @@ void check_program(Node *top)
             const_init(n->kid[2]);
             if (!t)
                 t = declared_type(n->kid[2]);
-            if (var_find(0, name))
+            if (glob_in(name, n->file))
                 ml_error(n, "'%s' is defined twice", intern_str(name));
             v = var_new(&globals, name, t);
             v->global = 1;
@@ -2104,7 +2117,7 @@ void check_program(Node *top)
             Var *v;
             if (t->k == K_VOID)
                 ml_error(n, "a variable of v");
-            if (var_find(0, n->kid[1]->sym))
+            if (glob_in(n->kid[1]->sym, n->file))
                 ml_error(n, "'%s' is defined twice", intern_str(n->kid[1]->sym));
             v = var_new(&globals, n->kid[1]->sym, t);
             v->global = 1;

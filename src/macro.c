@@ -13,7 +13,7 @@
 #include "ml.h"
 
 typedef struct Mac {
-    u32 name, np;
+    u32 name, np, file; /* (a macro is of its file, and of the files that use it) */
     u32 *pn;
     int rest; /* the last parameter takes the rest */
     Node *body;
@@ -23,11 +23,18 @@ typedef struct Mac {
 static Mac *macs;
 static u32 nexp, cur_exp; /* expansions made; the one being made */
 
+static u32 cur_file; /* the file of the top-level form being expanded */
+
+static int sees(u32 a, u32 b)
+{
+    return a == b || (ml_deps[a][b >> 3] >> (b & 7) & 1);
+}
+
 static Mac *mac_find(u32 name)
 {
     Mac *m;
     for (m = macs; m; m = m->next)
-        if (m->name == name)
+        if (m->name == name && sees(cur_file, m->file))
             return m;
     return 0;
 }
@@ -157,16 +164,18 @@ Node *ml_expand(Node *top)
             continue;
         if (n->n != 4 || n->kid[1]->k != N_SYM || n->kid[2]->k != N_LIST)
             ml_error(n, "mac name params = template");
-        if (mac_find(n->kid[1]->sym))
+        cur_file = n->file;
+        if (mac_find(n->kid[1]->sym) && mac_find(n->kid[1]->sym)->file == n->file)
             ml_error(n->kid[1], "'%s' is defined twice", intern_str(n->kid[1]->sym));
         for (j = 0; j < top->n; j++)
-            if (head(top->kid[j]) && strcmp(head(top->kid[j]), "fn") == 0 && top->kid[j]->n > 1 &&
+            if (head(top->kid[j]) && strcmp(head(top->kid[j]), "fn") == 0 && top->kid[j]->n > 1 && top->kid[j]->file == n->file &&
                 (top->kid[j]->kid[1]->k == N_SYM ? top->kid[j]->kid[1]->sym
                                                  : top->kid[j]->kid[1]->n == 3 ? top->kid[j]->kid[1]->kid[1]->sym : 0) == n->kid[1]->sym)
                 ml_error(n->kid[1], "'%s' is a macro and a function", intern_str(n->kid[1]->sym));
         m = (Mac *)xmalloc(sizeof(Mac));
         memset(m, 0, sizeof *m);
         m->name = n->kid[1]->sym;
+        m->file = n->file;
         m->body = n->kid[3];
         m->pn = (u32 *)xmalloc((n->kid[2]->n + 1) * sizeof(u32));
         for (j = 0; j < n->kid[2]->n; j++) {
@@ -183,7 +192,9 @@ Node *ml_expand(Node *top)
         macs = m;
     }
     for (k = 0; k < top->n; k++)
-        if (!(head(top->kid[k]) && strcmp(head(top->kid[k]), "mac") == 0))
+        if (!(head(top->kid[k]) && strcmp(head(top->kid[k]), "mac") == 0)) {
+            cur_file = top->kid[k]->file;
             node_add(out, expand(top->kid[k], 0));
+        }
     return out;
 }

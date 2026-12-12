@@ -37,3 +37,6 @@ abstraction, with Python-like surface syntax over s-expressions.
   `s[I]` (ew_ix) gathers. ty_node writes a Ty back as a type expression (for the `mk` of the result).
 - Functions of one name in several files: fn_find takes the one of the file being checked (fn_file, set by check_fn),
   else of a file it uses (ml_deps); such functions are `shared`, their symbols name.file (gen.c fn_sym).
+- std is implicit: main.c load() puts (use std) before the program's own file. Macros (macro.c cur_file) and globals
+  (glob_in, var_find) are of their file like functions; a library's symbols (file > 1) are name$file. gen_program
+  makes only what main reaches.

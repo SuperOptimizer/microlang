@@ -232,8 +232,15 @@ static u32 load(const char *path, Node *at, Node *out)
     ml_files[ml_nfiles] = src_name = path;
     self = ml_cur_file = ml_nfiles++;
     top = ml_read(text, len);
-    if (!at)
-        top = script(top); /* (the program's own file) */
+    if (!at) { /* (the program's own file: it uses std, as if it began with use std) */
+        Node *t = node_list(1, 1), *u = node_list(1, 1);
+        node_add(u, node_sym("use", 1, 1));
+        node_add(u, node_sym("std", 1, 1));
+        node_add(t, u);
+        for (k = 0; k < top->n; k++)
+            node_add(t, top->kid[k]);
+        top = script(t);
+    }
     ml_cur_file = prev;
     src_name = prev_name;
     for (k = 0; k < top->n; k++) {

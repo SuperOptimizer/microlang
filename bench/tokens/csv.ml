@@ -1,4 +1,3 @@
-use std
 s:[[]u8]f
 c:[[]u8]i
 @ l ls
