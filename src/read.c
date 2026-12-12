@@ -459,6 +459,33 @@ static void read_items(Items *it, int depth, int close, int *lead, int *trail)
                 return;
             }
         }
+        if (*p == '\\' && p + 1 < end && p[1] != '\n') { /* \x y: body, a function of its own: (fn (x y) body) */
+            Node *fn = node_list(line, col), *ps = node_list(line, col), *tl;
+            Items rest;
+            int l2, t2;
+            p++;
+            for (;;) {
+                skip_ws(depth);
+                if (p < end && *p == ':')
+                    break;
+                if (p >= end || *p == '\n' || (depth > 0 && *p == close))
+                    rerr("\\params: body");
+                node_add(ps, term());
+            }
+            p++;
+            memset(&rest, 0, sizeof rest);
+            read_items(&rest, depth, close, &l2, &t2);
+            if (!rest.n)
+                rerr("a lambda's body expected after ':'");
+            node_add(fn, node_sym("fn", line, col));
+            node_add(fn, ps);
+            node_add(fn, items_to_node(rest.v, rest.n, 0, 0, 1, &tl));
+            free(rest.v);
+            items_add(it, fn);
+            if (t2)
+                *trail = 1;
+            return;
+        }
         if (*p == '?' || *p == '@') { /* always a symbol of their own: ?n<2 is ? n<2 */
             char s[2];
             s[0] = *p++;

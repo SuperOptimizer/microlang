@@ -129,6 +129,18 @@ Names in the template that end in `_` are new at each expansion, so temporaries 
     mac unless c body... = ? !c (do body)
     mac each i n body... = @ i 0..n body
 
+**Functions as values.** `fn(T...)R` is the type of a function. A function's bare name (when it has parameters)
+or `&f` is its address; anything of a function type can be called, `f(x)`. Function values convert to and from
+pointers and integers, so C's callbacks take them.
+
+**Lambdas.** `\x y: body` is `(fn (x y) body)`: a function with no name, whose value is its address. It sees its
+own parameters and the globals, not the variables of the function around it (no closures yet). It ends its line
+or its parenthesised group.
+
+    map p:*i n f:fn(i)i = @ i 0..n: p[i] = f(p[i])
+    map a 5 \x: x*x+1
+    qsort v 5 4 \p:*u8 q:*u8: (*p:*f32 > *q:*f32):i32 - (*p:*f32 < *q:*f32):i32
+
 **C.** `ext` declares any C function; `printf puts putchar getchar malloc calloc realloc free memcpy memset memcmp
 strlen strcmp atoi atol exit abs sqrt sin cos exp log pow fabs floor` are already declared, and a program's own
 `ext` of the same name replaces those. A call of an undeclared function is a call of C's that returns an `i32`, as
@@ -168,5 +180,5 @@ More are in `tests/`.
 
 ## Not there yet
 
-Functions as values, closures, macros that run code at compile time, generics, slices, modules, GPU kernels through mcc's PTX back end, arm64 targets, and debug
+Closures, macros that run code at compile time, generics, slices, modules, GPU kernels through mcc's PTX back end, arm64 targets, and debug
 information.

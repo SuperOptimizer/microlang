@@ -375,7 +375,7 @@ static u32 fn_sym(Fn *f)
 {
     if (!f->sym) {
         f->sym = obj_named_sym(O, f->name);
-        O->syms[f->sym].global = 1;
+        O->syms[f->sym].global = (u8)!f->lambda;
     }
     return f->sym;
 }
@@ -531,6 +531,8 @@ static u32 gen_list(Node *n)
     u32 na = n->n - 1, k, v;
     if (n->op == 2)
         return gen_icall(n);
+    if (is(h, "fn")) /* a lambda: its address */
+        return ir_addr(F, fn_sym(n->fn), 0);
     if (is(h, "do")) {
         v = 0;
         for (k = 1; k < n->n; k++)

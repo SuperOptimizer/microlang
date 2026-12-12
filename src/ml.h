@@ -98,6 +98,7 @@ struct Fn {
     Var *vars;   /* its locals and parameters */
     Ty *rets;    /* the types its returns gave, joined */
     u8 has_ret;
+    u8 lambda;   /* written in place: (fn (params) body) */
     u8 guessed;  /* a call was given i64 while what it returns was still being worked out */
     u32 sym;     /* object symbol */
     Fn *next;

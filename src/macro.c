@@ -133,7 +133,7 @@ static Node *expand(Node *n, u32 depth)
     if (h && (strcmp(h, "rec") == 0 || strcmp(h, "ext") == 0 || strcmp(h, "sz") == 0))
         return n;
     if (h && strcmp(h, "fn") == 0)
-        from = 3;
+        from = n->n > 1 && n->kid[1]->k == N_LIST ? 2 : 3; /* (a lambda has no name) */
     else if (h && (strcmp(h, ":") == 0 || strcmp(h, ".") == 0)) {
         n->kid[1] = expand(n->kid[1], depth);
         return n;

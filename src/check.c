@@ -278,6 +278,8 @@ typedef struct Cx {
 
 static Ty *chk(Cx *c, Node *n);
 static Ty *fn_ret(Fn *f);
+static Fn *fn_add(u32 name, Node *at);
+static void declare_params(Fn *f, Node *list, u32 from, int is_ext);
 
 static const char *head(Node *n)
 {
@@ -494,6 +496,26 @@ static Ty *chk_list(Cx *c, Node *n)
     if (strcmp(h, "sz") == 0 && na == 1) {
         ml_type(n->kid[1]);
         return set(n, t_i64, 1);
+    }
+    if (strcmp(h, "fn") == 0 && na >= 2 && n->kid[1]->k == N_LIST) {
+        /* (fn (params) body): a function of its own, named for the place it was written; it sees its parameters
+           and the globals, not the variables around it */
+        if (!n->fn) {
+            char name[64];
+            Node *d = node_list(n->line, n->col);
+            Fn *f;
+            sprintf(name, "__ml_fn_%lu_%lu", (unsigned long)n->line, (unsigned long)n->col);
+            node_add(d, n->kid[0]);
+            node_add(d, node_sym(name, n->line, n->col));
+            for (k = 1; k < n->n; k++)
+                node_add(d, n->kid[k]);
+            f = fn_add(intern_cstr(name), n);
+            f->def = d;
+            f->lambda = 1;
+            declare_params(f, n->kid[1], 0, 0);
+            n->fn = f;
+        }
+        return set(n, fn_type(n->fn), 0);
     }
     if (strcmp(h, "fn") == 0 || strcmp(h, "ext") == 0)
         ml_error(n, "'%s' belongs at the top level", h);
@@ -739,6 +761,8 @@ static Ty *chk(Cx *c, Node *n)
                 n->fn = fn_find(n->sym);
                 return set(n, fn_type(n->fn), 0);
             }
+            if (c->fn && c->fn->lambda)
+                ml_error(n, "'%s' is not defined here: a lambda sees its parameters and the globals, not the variables around it", s);
             ml_error(n, "'%s' is not defined", s);
         }
         return set(n, n->var->ty->k == K_ARR ? ty_ptr(n->var->ty->b) : n->var->ty, 0);
