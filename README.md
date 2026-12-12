@@ -91,7 +91,7 @@ and `name =` over an indented block are functions of no parameters), unless a fu
       @ j i*i..n..i: s[j] = 1
     pr c
 
-On the same programs ml takes about 0.4 of C's tokens and 0.74 of Python's (`bench/tokens`).
+On the same programs ml takes about 0.28 of C's tokens and 0.74 of Python's (`bench/tokens`).
 
 **Top level.** `name params = body` defines a function, `name = constant` a global, `name:T` a zero global,
 `rec Name field:T ...` a record, `mac name params = template` a macro, `use name` (or `use "path"`) the
