@@ -11,13 +11,14 @@ static Obj *O;
 static Func *F;
 static Fn *cur;
 static u32 brk_blk, cont_blk;
+static u32 sret; /* a function returning a record: the address it is to be written to, its hidden first parameter */
 
 static int ity(Ty *t)
 {
     switch (t->k) {
     case K_VOID: return IT_VOID;
     case K_FLT: return t->sz == 4 ? IT_F32 : IT_F64;
-    case K_PTR: case K_ARR: return IT_I64;
+    case K_PTR: case K_ARR: case K_REC: return IT_I64; /* (an array or a record: its address) */
     default: return t->sz == 8 ? IT_I64 : IT_I32;
     }
 }
@@ -104,10 +105,10 @@ static u32 truth(u32 v, Ty *t)
 static u32 new_slot(Ty *t)
 {
     u64 sz = ty_size(t);
-    u32 al = (u32)(t->k == K_ARR ? (t->b->k == K_ARR ? 8 : t->b->sz) : t->sz);
-    if (al == 0 || al > 8)
+    u32 al = ty_align(t);
+    if (al > 8)
         al = 8;
-    if (sz >= 16 && t->k == K_ARR)
+    if (sz >= 16 && (t->k == K_ARR || t->k == K_REC))
         al = 16;
     return ir_new_slot(F, sz, al);
 }
@@ -145,6 +146,13 @@ static u32 lv_addr(Node *n, Ty **t)
         *t = decay(n->kid[1]->ty)->b;
         return gen(n->kid[1]);
     }
+    if (is(h, ".")) {
+        Node *e = n->kid[1];
+        Ty *rt = e->ty->k == K_PTR ? e->ty->b : e->ty;
+        u32 base = gen(e); /* (a record's value is its address; a pointer's, where it points) */
+        *t = rt->fty[n->i];
+        return rt->foff[n->i] ? ir_ins(F, OP_ADD, IT_I64, base, ir_const(F, IT_I64, rt->foff[n->i])) : base;
+    }
     if (is(h, "[]")) {
         Node *a = n->kid[1], *i = n->kid[2];
         u32 base = gen(a), idx = conv(gen(i), i->ty, t_i64);
@@ -156,16 +164,38 @@ static u32 lv_addr(Node *n, Ty **t)
     return 0;
 }
 
+/* a block copy or clear (OP_MEMCPY, OP_MEMZERO) of t's bytes */
+static void block(int op, u32 dst, u32 src, Ty *t)
+{
+    u32 m = ir_raw(F, op, IT_VOID, dst, src);
+    u32 al = ty_align(t);
+    F->ins[m].c = (u32)ty_size(t);
+    F->ins[m].mem = (u8)(al > 16 ? 16 : al);
+    if (F->cur)
+        ir_append(F, F->cur, m);
+}
+
 static u32 load(u32 addr, Ty *t)
 {
-    if (t->k == K_ARR)
+    if (t->k == K_ARR || t->k == K_REC)
         return addr;
     return ir_load(F, ity(t), mem_kind(t), addr);
 }
 
 static void store(u32 addr, Ty *t, u32 v)
 {
-    ir_store(F, mem_kind(t), addr, v);
+    if (t->k == K_REC || t->k == K_ARR)
+        block(OP_MEMCPY, addr, v, t);
+    else
+        ir_store(F, mem_kind(t), addr, v);
+}
+
+static void clear(u32 addr, Ty *t)
+{
+    if (t->k == K_REC || t->k == K_ARR)
+        block(OP_MEMZERO, addr, 0, t);
+    else
+        ir_store(F, mem_kind(t), addr, t->k == K_FLT ? ir_fconst(F, ity(t), 0.0) : ir_const(F, ity(t), 0));
 }
 
 /* a op b, both already of type t (or a pointer and an i64 for + and -) */
@@ -320,7 +350,13 @@ static void gen_loop(Node *n)
 static void gen_ret(Node *n)
 {
     Ty *rt = cur->ret;
-    if (n->n == 2) {
+    if (rt->k == K_REC) {
+        if (n->n == 2)
+            store(sret, rt, gen(n->kid[1]));
+        else
+            clear(sret, rt);
+        ir_ret(F, 0);
+    } else if (n->n == 2) {
         u32 v = gen(n->kid[1]);
         ir_ret(F, rt->k == K_VOID ? 0 : conv(v, n->kid[1]->ty, rt));
     } else
@@ -345,34 +381,57 @@ static u32 fn_sym(Fn *f)
 }
 
 /* pr a b c: printf with a format made from the types, a space between, a newline after */
+/* one value of pr's: its format, its arguments (a record: its fields in braces) */
+static void pr_val(Buf *fmt, u32 **args, u32 *na, u32 *cap, u32 v, Ty *t, int lit)
+{
+    const char *f;
+    if (t->k == K_REC) {
+        u32 k;
+        buf_u8(fmt, '{');
+        for (k = 0; k < t->nf; k++) {
+            Ty *ft = t->fty[k];
+            u32 a = t->foff[k] ? ir_ins(F, OP_ADD, IT_I64, v, ir_const(F, IT_I64, t->foff[k])) : v;
+            if (k)
+                buf_u8(fmt, ' ');
+            pr_val(fmt, args, na, cap, load(a, ft), decay(ft), 0);
+        }
+        buf_u8(fmt, '}');
+        return;
+    }
+    if (lit && t->k != K_FLT)
+        t = t_i64;
+    if (t->k == K_FLT) {
+        f = "%g";
+        v = conv(v, t, t_f64);
+    } else if (t->k == K_PTR)
+        f = t->b == t_u8 || t->b == t_i8 ? "%s" : "%p";
+    else if (t->sz == 8)
+        f = t->k == K_INT ? "%ld" : "%lu";
+    else {
+        f = t->k == K_INT ? "%d" : "%u";
+        v = conv(v, t, t->k == K_INT ? t_i32 : t_u32);
+    }
+    buf_put(fmt, f, strlen(f));
+    if (*na == *cap) {
+        *cap *= 2;
+        *args = (u32 *)xrealloc(*args, *cap * sizeof(u32));
+    }
+    (*args)[(*na)++] = v;
+}
+
+/* pr a b c: printf with a format made from the types, a space between, a newline after */
 static void gen_pr(Node *n)
 {
     Buf fmt;
-    u32 *args = (u32 *)xmalloc((n->n + 1) * sizeof(u32)), k, na = 1;
+    u32 cap = 16, *args = (u32 *)xmalloc(cap * sizeof(u32)), k, na = 1;
     Node sn;
     memset(&fmt, 0, sizeof fmt);
     for (k = 1; k < n->n; k++) {
         Node *a = n->kid[k];
-        Ty *t = decay(a->ty);
         u32 v = gen(a);
-        const char *f;
-        if (a->lit && t->k != K_FLT)
-            t = t_i64;
-        if (t->k == K_FLT) {
-            f = "%g";
-            v = conv(v, a->ty, t_f64);
-        } else if (t->k == K_PTR)
-            f = t->b == t_u8 || t->b == t_i8 ? "%s" : "%p";
-        else if (t->sz == 8)
-            f = t->k == K_INT ? "%ld" : "%lu";
-        else {
-            f = t->k == K_INT ? "%d" : "%u";
-            v = conv(v, a->ty, t->k == K_INT ? t_i32 : t_u32);
-        }
         if (k > 1)
             buf_u8(&fmt, ' ');
-        buf_put(&fmt, f, strlen(f));
-        args[na++] = v;
+        pr_val(&fmt, &args, &na, &cap, v, decay(a->ty), a->lit);
     }
     buf_u8(&fmt, '\n');
     buf_u8(&fmt, 0);
@@ -388,8 +447,12 @@ static void gen_pr(Node *n)
 static u32 gen_call(Node *n)
 {
     Fn *f = n->fn;
-    u32 *args = (u32 *)xmalloc((n->n + 1) * sizeof(u32)), k, v;
+    u32 *args = (u32 *)xmalloc((n->n + 2) * sizeof(u32)), k, v, res = 0, *argv = args;
     Ty *rt = f->ret ? f->ret : t_i64;
+    if (rt->k == K_REC) {
+        res = ir_slot_addr(F, new_slot(rt), 0);
+        *args++ = res;
+    }
     for (k = 1; k < n->n; k++) {
         Node *a = n->kid[k];
         Ty *t = decay(a->ty);
@@ -404,8 +467,11 @@ static u32 gen_call(Node *n)
             v = conv(v, a->ty, t_i32);
         args[k - 1] = v;
     }
-    v = ir_call(F, ity(rt), ir_addr(F, fn_sym(f), 0), args, n->n - 1, f->variadic ? f->nparams : 0xffffffffU, 0);
-    free(args);
+    v = ir_call(F, rt->k == K_REC ? IT_VOID : ity(rt), ir_addr(F, fn_sym(f), 0), argv, n->n - 1 + (res != 0),
+                f->variadic ? f->nparams : 0xffffffffU, 0);
+    free(argv);
+    if (res)
+        return res;
     /* (a call of a function whose type was guessed while it was being worked out: say what it gave as n's type) */
     return rt->k == K_VOID ? 0 : conv(v, rt, n->ty->k == K_VOID ? rt : n->ty);
 }
@@ -473,8 +539,7 @@ static u32 gen_list(Node *n)
     }
     if (is(h, ":") && na == 2) {
         if (n->var) { /* x:T declares x, zero */
-            if (n->var->ty->k != K_ARR)
-                store(var_addr(n->var), n->var->ty, zero(n->var->ty));
+            clear(var_addr(n->var), n->var->ty);
             return 0;
         }
         return conv(gen(n->kid[1]), n->kid[1]->ty, n->ty);
@@ -489,7 +554,7 @@ static u32 gen_list(Node *n)
         return norm(ir_ins(F, OP_NOT, ity(n->ty), gen(n->kid[1]), 0), n->ty);
     if (na == 1 && is(h, "!"))
         return ir_ins(F, OP_EQ, IT_I32, truth(gen(n->kid[1]), n->kid[1]->ty), ir_const(F, IT_I32, 0));
-    if ((na == 1 && is(h, "*")) || is(h, "[]")) {
+    if ((na == 1 && is(h, "*")) || is(h, "[]") || is(h, ".")) {
         Ty *t;
         u32 a = lv_addr(n, &t);
         return load(a, t);
@@ -534,6 +599,16 @@ static u32 gen_list(Node *n)
             lit = lit && b->lit;
         }
         return v;
+    }
+    if (!n->fn && n->ty->k == K_REC) { /* P(a b): a new record */
+        u32 a = ir_slot_addr(F, new_slot(n->ty), 0);
+        Ty *r = n->ty;
+        clear(a, r);
+        for (k = 1; k < n->n; k++) {
+            u32 fv = conv(gen(n->kid[k]), n->kid[k]->ty, r->fty[k - 1]);
+            store(r->foff[k - 1] ? ir_ins(F, OP_ADD, IT_I64, a, ir_const(F, IT_I64, r->foff[k - 1])) : a, r->fty[k - 1], fv);
+        }
+        return a;
     }
     return gen_call(n);
 }
@@ -626,8 +701,8 @@ static int const_eval(Node *n, i64 *iv, double *fv)
 static void gen_global(Var *v, Node *init)
 {
     u64 size = ty_size(v->ty), off;
-    u32 al = (u32)(v->ty->k == K_ARR ? v->ty->b->sz : v->ty->sz), sec;
-    if (al == 0 || al > 8)
+    u32 al = ty_align(v->ty), sec;
+    if (al > 8)
         al = 8;
     if (size >= 16)
         al = al < 8 ? 8 : al;
@@ -680,7 +755,8 @@ static void gen_fn(Fn *f, int dump_ir)
     F->cur = ir_new_block(F);
     F->name = intern_str(f->name);
     F->sym = fn_sym(f);
-    F->ret_ty = (u8)ity(f->ret);
+    F->ret_ty = (u8)(f->ret->k == K_REC ? IT_VOID : ity(f->ret));
+    sret = f->ret->k == K_REC ? ir_add_param(F, IT_I64) : 0;
     for (v = f->vars; v; v = v->next) {
         v->slot = new_slot(v->ty);
         if (v->param) {
@@ -695,7 +771,13 @@ static void gen_fn(Fn *f, int dump_ir)
         last = gen(lastn);
     }
     if (F->cur) {
-        if (f->ret->k == K_VOID)
+        if (f->ret->k == K_REC) {
+            if (lastn && lastn->ty == f->ret)
+                store(sret, f->ret, last);
+            else
+                clear(sret, f->ret);
+            ir_ret(F, 0);
+        } else if (f->ret->k == K_VOID)
             ir_ret(F, 0);
         else if (lastn && lastn->ty->k != K_VOID && !is_main)
             ir_ret(F, conv(last, lastn->ty, f->ret));

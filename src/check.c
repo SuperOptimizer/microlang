@@ -8,9 +8,10 @@
 
 /* ---- types ---- */
 
-static Ty tv = {K_VOID, 0, 0, 0, 0}, ti8 = {K_INT, 1, 0, 0, 0}, ti16 = {K_INT, 2, 0, 0, 0}, ti32 = {K_INT, 4, 0, 0, 0},
-          ti64 = {K_INT, 8, 0, 0, 0}, tu8 = {K_UINT, 1, 0, 0, 0}, tu16 = {K_UINT, 2, 0, 0, 0}, tu32 = {K_UINT, 4, 0, 0, 0},
-          tu64 = {K_UINT, 8, 0, 0, 0}, tf32 = {K_FLT, 4, 0, 0, 0}, tf64 = {K_FLT, 8, 0, 0, 0};
+#define SCALAR(k, sz) {k, sz, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+static Ty tv = SCALAR(K_VOID, 0), ti8 = SCALAR(K_INT, 1), ti16 = SCALAR(K_INT, 2), ti32 = SCALAR(K_INT, 4),
+          ti64 = SCALAR(K_INT, 8), tu8 = SCALAR(K_UINT, 1), tu16 = SCALAR(K_UINT, 2), tu32 = SCALAR(K_UINT, 4),
+          tu64 = SCALAR(K_UINT, 8), tf32 = SCALAR(K_FLT, 4), tf64 = SCALAR(K_FLT, 8);
 Ty *t_void = &tv, *t_i8 = &ti8, *t_i16 = &ti16, *t_i32 = &ti32, *t_i64 = &ti64, *t_u8 = &tu8, *t_u16 = &tu16, *t_u32 = &tu32,
    *t_u64 = &tu64, *t_f32 = &tf32, *t_f64 = &tf64;
 static Ty *derived;
@@ -44,7 +45,32 @@ Ty *ty_arr(Ty *b, u32 n)
 
 u64 ty_size(Ty *t)
 {
-    return t->k == K_ARR ? t->n * ty_size(t->b) : t->k == K_VOID ? 1 : t->sz;
+    return t->k == K_ARR ? t->n * ty_size(t->b) : t->k == K_REC ? t->size : t->k == K_VOID ? 1 : t->sz;
+}
+
+u32 ty_align(Ty *t)
+{
+    return t->k == K_ARR ? ty_align(t->b) : t->k == K_REC ? t->align : t->sz ? t->sz : 1;
+}
+
+static Ty *recs;
+
+Ty *rec_find(u32 name)
+{
+    Ty *t;
+    for (t = recs; t; t = t->next)
+        if (t->name == name)
+            return t;
+    return 0;
+}
+
+int ty_field(Ty *r, u32 name)
+{
+    u32 k;
+    for (k = 0; k < r->nf; k++)
+        if (r->fname[k] == name)
+            return (int)k;
+    return -1;
 }
 
 int ty_isint(Ty *t)
@@ -67,6 +93,7 @@ void ty_str(Ty *t, Buf *b)
     case K_FLT: sprintf(tmp, "f%d", t->sz * 8); buf_put(b, tmp, strlen(tmp)); break;
     case K_PTR: buf_put(b, "*", 1); ty_str(t->b, b); break;
     case K_ARR: sprintf(tmp, "[%lu]", (unsigned long)t->n); buf_put(b, tmp, strlen(tmp)); ty_str(t->b, b); break;
+    case K_REC: buf_put(b, intern_str(t->name), strlen(intern_str(t->name))); break;
     }
 }
 
@@ -93,17 +120,20 @@ Ty *ml_type(Node *n)
         {"f", &t_f64}, {"v", &t_void}, {"b", &t_u8}, {0, 0}};
     int k;
     if (n->k == N_SYM) {
+        Ty *r = rec_find(n->sym);
         for (k = 0; names[k].s; k++)
             if (is_sym(n, names[k].s))
                 return *names[k].t;
+        if (r)
+            return r;
         ml_error(n, "unknown type '%s'", intern_str(n->sym));
     }
     if (n->k == N_LIST && n->n == 2 && is_sym(n->kid[0], "*"))
         return ty_ptr(ml_type(n->kid[1]));
     if (n->k == N_LIST && n->n == 3 && is_sym(n->kid[0], "[]") && n->kid[1]->k == N_INT) {
         Ty *e = ml_type(n->kid[2]);
-        if (e->k == K_VOID)
-            ml_error(n, "an array of v");
+        if (e->k == K_VOID || (e->k == K_REC && !e->done))
+            ml_error(n, "an array of %s", e->k == K_VOID ? "v" : "a record not yet complete");
         return ty_arr(e, (u32)n->kid[1]->i);
     }
     ml_error(n, "a type expected");
@@ -182,7 +212,7 @@ static Var *var_new(Var **list, u32 name, Ty *t)
     return v;
 }
 
-static const char *const keywords[] = {"fn", "ext", "do", "?", "@", "^", "br", "co", "pr", "sz", 0};
+static const char *const keywords[] = {"fn", "ext", "do", "?", "@", "^", "br", "co", "pr", "sz", "rec", "mac", 0};
 
 static int is_keyword(u32 sym)
 {
@@ -242,6 +272,11 @@ static void can_assign(Node *at, Ty *to, Ty *from)
         ml_error(at, "an array cannot be assigned");
     if (from->k == K_VOID)
         ml_error(at, "this has no value");
+    if (to->k == K_REC || from->k == K_REC) {
+        if (to != from)
+            ml_error(at, "%s cannot become %s", tyname(from), tyname(to));
+        return;
+    }
     if ((ty_isnum(to) || to->k == K_PTR) && (ty_isnum(from) || from->k == K_PTR || from->k == K_ARR)) {
         if ((to->k == K_PTR && from->k == K_FLT) || (to->k == K_FLT && (from->k == K_PTR || from->k == K_ARR)))
             ml_error(at, "%s cannot become %s", tyname(from), tyname(to));
@@ -255,6 +290,8 @@ static int is_lvalue(Node *n)
     const char *h = head(n);
     if (n->k == N_SYM)
         return n->var && n->var->ty->k != K_ARR;
+    if (h && strcmp(h, ".") == 0)
+        return !n->op;
     return h && ((strcmp(h, "*") == 0 && n->n == 2) || strcmp(h, "[]") == 0);
 }
 
@@ -386,8 +423,26 @@ static Ty *chk_list(Cx *c, Node *n)
     }
     if (strcmp(h, "fn") == 0 || strcmp(h, "ext") == 0)
         ml_error(n, "'%s' belongs at the top level", h);
-    if (strcmp(h, ".") == 0)
-        ml_error(n, "records are not there yet");
+    if (strcmp(h, ".") == 0 && na == 2 && n->kid[2]->k == N_SYM) {
+        /* r.x, and p.x through a pointer to a record */
+        Ty *t = chk(c, n->kid[1]), *ft;
+        int fi;
+        if (t->k == K_PTR && t->b->k == K_REC)
+            t = t->b;
+        if (t->k != K_REC)
+            ml_error(n, "'.%s' of %s, which is not a record", intern_str(n->kid[2]->sym), tyname(t));
+        fi = ty_field(t, n->kid[2]->sym);
+        if (fi < 0)
+            ml_error(n->kid[2], "%s has no field '%s'", tyname(t), intern_str(n->kid[2]->sym));
+        n->i = (u64)fi;
+        ft = t->fty[fi];
+        if (ft->k == K_ARR) { /* an array field is used as the address of its first element */
+            set(n, ty_ptr(ft->b), 0);
+            n->op = 1; /* (not assignable) */
+            return n->ty;
+        }
+        return set(n, ft, 0);
+    }
     if (strcmp(h, "..") == 0)
         ml_error(n, "a range belongs in a loop: @ i a..b");
     /* ---- assignment and declarations ---- */
@@ -546,7 +601,7 @@ static Ty *chk_list(Cx *c, Node *n)
         Ty *a = chk(c, n->kid[1]), *b = chk(c, n->kid[2]);
         need_value(n->kid[1]);
         need_value(n->kid[2]);
-        if (ty_unify(a, n->kid[1]->lit, b, n->kid[2]->lit)->k == K_VOID)
+        if (ty_unify(a, n->kid[1]->lit, b, n->kid[2]->lit)->k == K_VOID || a->k == K_REC || b->k == K_REC)
             ml_error(n, "%s and %s cannot be compared", tyname(a), tyname(b));
         return set(n, t_i32, 0);
     }
@@ -561,8 +616,18 @@ static Ty *chk_list(Cx *c, Node *n)
         ml_error(n, "'%s' does not take %lu operand%s", h, (unsigned long)na, na == 1 ? "" : "s");
     {
         Var *v = var_find(c->fn, n->kid[0]->sym);
+        Ty *r = rec_find(n->kid[0]->sym);
         if (v)
             ml_error(n, "'%s' is a variable, not a function", h);
+        if (r) { /* P(a b): a record, its fields in order, the rest zero */
+            if (na > r->nf)
+                ml_error(n, "%s has %lu field%s", h, (unsigned long)r->nf, r->nf == 1 ? "" : "s");
+            for (k = 1; k < n->n; k++) {
+                chk(c, n->kid[k]);
+                can_assign(n->kid[k], r->fty[k - 1], n->kid[k]->ty);
+            }
+            return set(n, r, 0);
+        }
     }
     return chk_call(c, n);
 }
@@ -693,8 +758,8 @@ static void declare_params(Fn *f, Node *list, u32 from, int is_ext)
             break;
         }
         nm = decl_name(list->kid[k], &t, t_i64);
-        if (t->k == K_VOID || t->k == K_ARR)
-            ml_error(list->kid[k], "a parameter of %s", tyname(t));
+        if (t->k == K_VOID || t->k == K_ARR || (is_ext && t->k == K_REC))
+            ml_error(list->kid[k], "a parameter of %s%s", tyname(t), is_ext ? " in C's calling convention" : "");
         f->pname[f->nparams] = nm;
         f->pty[f->nparams++] = t;
         if (!is_ext) {
@@ -718,7 +783,56 @@ void check_program(Node *top)
 {
     u32 k;
     Fn *f;
-    /* the names first: functions and globals may be used before they are defined */
+    /* the records first, in order: a field's type is a record defined above, or a pointer to any */
+    for (k = 0; k < top->n; k++) {
+        Node *n = top->kid[k];
+        if (head(n) && strcmp(head(n), "rec") == 0) {
+            Ty *r;
+            if (n->n < 2 || n->kid[1]->k != N_SYM)
+                ml_error(n, "rec Name field:T ...");
+            if (rec_find(n->kid[1]->sym) || is_keyword(n->kid[1]->sym))
+                ml_error(n->kid[1], "'%s' is defined twice", intern_str(n->kid[1]->sym));
+            r = (Ty *)xmalloc(sizeof(Ty));
+            memset(r, 0, sizeof *r);
+            r->k = K_REC;
+            r->name = n->kid[1]->sym;
+            r->next = recs;
+            recs = r;
+        }
+    }
+    for (k = 0; k < top->n; k++) {
+        Node *n = top->kid[k];
+        Ty *r;
+        u32 j;
+        if (!(head(n) && strcmp(head(n), "rec") == 0))
+            continue;
+        r = rec_find(n->kid[1]->sym);
+        r->fname = (u32 *)xmalloc(n->n * sizeof(u32));
+        r->fty = (Ty **)xmalloc(n->n * sizeof(Ty *));
+        r->foff = (u64 *)xmalloc(n->n * sizeof(u64));
+        r->align = 1;
+        for (j = 2; j < n->n; j++) {
+            Ty *ft;
+            u32 nm = decl_name(n->kid[j], &ft, t_i64);
+            u32 al;
+            if (ft->k == K_VOID || (ft->k == K_REC && !ft->done) || (ft->k == K_ARR && ft->b->k == K_REC && !ft->b->done))
+                ml_error(n->kid[j], ft == r ? "a record cannot hold itself: a pointer to it, *%s, can" : "a field of %s",
+                         ft == r ? intern_str(r->name) : ft->k == K_VOID ? "v" : "a record defined further down");
+            if (ty_field(r, nm) >= 0)
+                ml_error(n->kid[j], "'%s' is a field twice", intern_str(nm));
+            al = ty_align(ft);
+            r->size = (r->size + al - 1) / al * al;
+            r->fname[r->nf] = nm;
+            r->fty[r->nf] = ft;
+            r->foff[r->nf++] = r->size;
+            r->size += ty_size(ft);
+            if (al > r->align)
+                r->align = al;
+        }
+        r->size = (r->size + r->align - 1) / r->align * r->align;
+        r->done = 1;
+    }
+    /* the names next: functions and globals may be used before they are defined */
     for (k = 0; k < top->n; k++) {
         Node *n = top->kid[k];
         const char *h = head(n);
@@ -775,8 +889,10 @@ void check_program(Node *top)
             v = var_new(&globals, n->kid[1]->sym, t);
             v->global = 1;
             n->var = v;
+        } else if (h && strcmp(h, "rec") == 0) {
+            ;
         } else
-            ml_error(n, "the top level holds functions (name params = body), globals (name = constant, name:T) and ext");
+            ml_error(n, "the top level holds records (rec Name field:T ...), functions (name params = body), globals (name = constant, name:T) and ext");
     }
     for (f = fns; f; f = f->next)
         if (!f->ext && f->state == 0)

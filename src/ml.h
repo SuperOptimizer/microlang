@@ -9,18 +9,28 @@
 
 struct Node;
 /* ---- types ---- */
-enum { K_VOID, K_INT, K_UINT, K_FLT, K_PTR, K_ARR };
+enum { K_VOID, K_INT, K_UINT, K_FLT, K_PTR, K_ARR, K_REC };
 typedef struct Ty {
     u8 k;
     u8 sz;           /* bytes of a scalar (pointers 8); of an array: its element's */
     u32 n;           /* K_ARR: element count */
     struct Ty *b;    /* K_PTR, K_ARR: what it points to / holds */
-    struct Ty *next; /* (the table of pointer and array types) */
+    struct Ty *next; /* (the table of pointer and array types; of records) */
+    /* K_REC */
+    u32 name, nf;
+    u32 *fname;
+    struct Ty **fty;
+    u64 *foff, size;
+    u32 align;
+    u8 done; /* its fields are known */
 } Ty;
 extern Ty *t_void, *t_i8, *t_i16, *t_i32, *t_i64, *t_u8, *t_u16, *t_u32, *t_u64, *t_f32, *t_f64;
 Ty *ty_ptr(Ty *b);
 Ty *ty_arr(Ty *b, u32 n);
 u64 ty_size(Ty *t);
+u32 ty_align(Ty *t);
+int ty_field(Ty *r, u32 name); /* the index of a field of a record, or -1 */
+Ty *rec_find(u32 name);
 int ty_isnum(Ty *t); /* integer or float */
 int ty_isint(Ty *t); /* K_INT or K_UINT */
 void ty_str(Ty *t, Buf *b);
