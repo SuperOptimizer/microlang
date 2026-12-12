@@ -503,6 +503,8 @@ static Ty *chk(Cx *c, Node *n);
 static Ty *elementwise(Cx *c, Node *n, const char *h, int inplace);
 static int ew_of(Cx *c, Node *e);
 static Fn *ew_fn(Cx *c, Node *e);
+static int ew_ix(Node *e);
+static Ty *ew_sty(Cx *c, Node *a);
 static Ty *fn_ret(Fn *f);
 static Fn *fn_add(u32 name, Node *at);
 static void declare_params(Fn *f, Node *list, u32 from, int is_ext);
@@ -1394,6 +1396,8 @@ static Ty *chk_list(Cx *c, Node *n)
         }
         return set(n, ty_slice(t->b), 0);
     }
+    if (strcmp(h, "[]") == 0 && na == 2 && ew_ix(n) && ew_of(c, n)) /* s[I]: a new slice of s[I[i]] */
+        return elementwise(c, n, h, 0);
     if (strcmp(h, "[]") == 0 && na == 2) {
         Ty *t = chk(c, n->kid[1]);
         if (t->map) { /* d[k]: *_mat(&d k), k's place in d, made if not there */
@@ -1558,9 +1562,15 @@ static Fn *ew_fn(Cx *c, Node *e)
     return f && !f->kernel && !f->variadic && !f->untyped && f->nparams == e->n - 1 ? f : 0;
 }
 
+/* s[I]: I a slice of indices (an operation of slices); s not a map */
+static int ew_ix(Node *e)
+{
+    return head(e) && strcmp(head(e), "[]") == 0 && e->n == 3 && !(head(e->kid[2]) && strcmp(head(e->kid[2]), "..") == 0);
+}
+
 static int ew_form(Cx *c, Node *e)
 {
-    return (ew_op(head(e)) && e->n >= 2) || ew_fn(c, e);
+    return (ew_op(head(e)) && e->n >= 2) || ew_fn(c, e) || ew_ix(e);
 }
 
 /* whether an argument of A, to a parameter of P, is mapped: a slice of what P takes */
@@ -1570,9 +1580,22 @@ static int ew_map(Ty *P, Ty *A)
     return A->slice && A != P && ((ty_isnum(P) && ty_isnum(E)) || P == E || (P->k == K_PTR && E->k == K_PTR));
 }
 
+/* the slice type of what a holds: a slice's, an array's (or 0) */
+static Ty *ew_sty(Cx *c, Node *a)
+{
+    Ty *t = chk(c, a);
+    return t->slice ? t : node_aty(a)->k == K_ARR ? ty_slice(node_aty(a)->b) : 0;
+}
+
+/* an array where a slice is mapped: a[] */
+static Node *ew_whole(Node *a)
+{
+    return a->ty && !a->ty->slice && node_aty(a)->k == K_ARR ? form(a, "[]", a, 0) : a;
+}
+
 static int ew_arg(Cx *c, Ty *P, Node *a)
 {
-    return ew_form(c, a) ? ew_of(c, a) && !P->slice : ew_map(P, chk(c, a));
+    return ew_form(c, a) ? ew_of(c, a) && !P->slice : ew_sty(c, a) && ew_map(P, ew_sty(c, a));
 }
 
 /* whether e is an operation, or a call of a function of numbers, on slices (when checked) */
@@ -1585,6 +1608,12 @@ static int ew_of(Cx *c, Node *e)
             if (ew_form(c, e->kid[k]) ? ew_of(c, e->kid[k]) : chk(c, e->kid[k])->slice)
                 return 1;
         return 0;
+    }
+    if (ew_ix(e)) {
+        Node *i = e->kid[2];
+        if (chk(c, e->kid[1])->map || node_aty(e->kid[1])->map)
+            return 0;
+        return ew_form(c, i) ? ew_of(c, i) : ew_sty(c, i) && ty_isint(ew_sty(c, i)->b);
     }
     if ((f = ew_fn(c, e)) != 0)
         for (k = 1; k < e->n; k++)
@@ -1609,6 +1638,18 @@ static Node *ew_elem(Cx *c, Node *e, Node *d, u32 k, Node **len, Ty **t, int *li
     Node *s, *r;
     Ty *te;
     Fn *f;
+    if (ew_ix(e) && ew_of(c, e)) { /* s[I]: s[I[i]], s evaluated once (an array: all of it, a[]) */
+        Node *b = e->kid[1];
+        Ty *tj, *tb = chk(c, b);
+        int lj;
+        if (node_aty(b)->k == K_ARR)
+            b = form(b, "[]", b, 0);
+        b = ew_bind(c, b, d);
+        r = form(e, "[]", b, ew_elem(c, ew_whole(e->kid[2]), d, k, len, &tj, &lj));
+        *t = tb->b; /* (of a slice, a pointer, an array as a pointer) */
+        *lit = 0;
+        return r;
+    }
     if (ew_of(c, e) && !(ew_op(head(e)) && e->n >= 2)) { /* f(..): f of each, its other arguments evaluated once */
         u32 j;
         Ty *tj;
@@ -1617,7 +1658,7 @@ static Node *ew_elem(Cx *c, Node *e, Node *d, u32 k, Node **len, Ty **t, int *li
         r = node_list(e->line, e->col);
         node_add(r, node_sym(intern_str(f->name), e->line, e->col));
         for (j = 1; j < e->n; j++)
-            node_add(r, ew_arg(c, f->pty[j - 1], e->kid[j]) ? ew_elem(c, e->kid[j], d, k, len, &tj, &lj) : ew_bind(c, e->kid[j], d));
+            node_add(r, ew_arg(c, f->pty[j - 1], e->kid[j]) ? ew_elem(c, ew_whole(e->kid[j]), d, k, len, &tj, &lj) : ew_bind(c, e->kid[j], d));
         *t = fn_ret(f);
         *lit = 0;
         if (*t == t_void)
@@ -1666,6 +1707,32 @@ static Node *ew_elem(Cx *c, Node *e, Node *d, u32 k, Node **len, Ty **t, int *li
     return form(e, "[]", node_copy(s), ew_sym(e, "_i%u", k));
 }
 
+/* t written as a type, at's place */
+static Node *ty_node(Node *at, Ty *t)
+{
+    if (t->slice)
+        return form(at, "[]", ty_node(at, t->b), 0);
+    if (t->map)
+        return form(at, "[]", ty_node(at, t->b->fty[1]), ty_node(at, t->b->fty[2]));
+    if (t->k == K_PTR)
+        return form(at, "*", ty_node(at, t->b), 0);
+    if (t->k == K_ARR) {
+        Node *n = node_new(N_INT, at->line, at->col);
+        n->i = t->n;
+        return form(at, "[]", n, ty_node(at, t->b));
+    }
+    if (t->k == K_FN) {
+        Node *p = node_list(at->line, at->col);
+        u32 k;
+        for (k = 0; k < t->nf; k++)
+            node_add(p, ty_node(at, t->fty[k]));
+        return form(at, "fn", p, ty_node(at, t->b));
+    }
+    if (t->lam)
+        ml_error(at, "a slice of lambdas");
+    return node_sym(tyname(t), at->line, at->col);
+}
+
 static Ty *elementwise(Cx *c, Node *n, const char *h, int inplace)
 {
     Node *d = form(n, "do", 0, 0), *len = 0, *x, *body;
@@ -1681,7 +1748,7 @@ static Ty *elementwise(Cx *c, Node *n, const char *h, int inplace)
         x = ew_sym(n, "_r%u", k);
     }
     if (!inplace)
-        node_add(d, form(n, "=", ew_sym(n, "_r%u", k), form(n, "mk", node_sym(tyname(t), n->line, n->col), ew_sym(n, "_n%u", k))));
+        node_add(d, form(n, "=", ew_sym(n, "_r%u", k), form(n, "mk", ty_node(n, t), ew_sym(n, "_n%u", k))));
     node_add(d, form(n, "@", ew_sym(n, "_i%u", k), form(n, "..", node_new(N_INT, n->line, n->col), ew_sym(n, "_n%u", k))));
     node_add(d->kid[d->n - 1], body);
     node_add(d, x);

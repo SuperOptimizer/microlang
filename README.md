@@ -172,7 +172,9 @@ standing for each element: `a*b + 1` is a new slice (`mk`, of the shorter's leng
 its numbers evaluated once: `(a*b + c) / 2` makes one slice, `s += t*k` none; `sum(a*b)` is a dot product.
 A function whose parameters are all typed, called with a slice of what a parameter takes, is called for each
 element, into a new slice, the same way: `sqrt(v)`, `pf(ls)` (the numbers on stdin's lines), `cl(a*3 a 20)`
-(slices side by side, numbers for every element), `exp(v - mx(v))`. An array takes part as `a[]` (`a + 1` of an array is still an address).
+(slices side by side, numbers for every element), `exp(v - mx(v))`. `s[I]`, I a slice or an array of indices, is a new slice of
+the elements of s at them (`xs[fl(ix \i: lab[i] == j)]`, `w[[2 0]]`). An array is taken whole as an index or an
+argument mapped. An array takes part as `a[]` (`a + 1` of an array is still an address).
 
     sum s:[]i =
       t = 0
