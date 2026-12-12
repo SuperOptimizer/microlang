@@ -56,5 +56,12 @@ if command -v gdb > /dev/null 2>&1; then
         bad dbg/crash "gdb does not see ml's lines and variables: $(tail -3 "$T/gdb.out" | tr '\n' ' ')"
     fi
 fi
+# -g: an index out of its slice or array is reported where it is, and the program stops
+if "$ML" -g tests/dbg/oob.ml -o "$T/oob" && ! "$T/oob" > "$T/oob.out" 2>&1 &&
+    grep -q "^tests/dbg/oob.ml:7:5: index 5 is not below 5" "$T/oob.out" && grep -q "^\[0 1 2\] 4" "$T/oob.out"; then
+    pass=$((pass + 1))
+else
+    bad dbg/oob "no report of the index: $(head -2 "$T/oob.out" | tr '\n' ' ')"
+fi
 echo "$pass passed, $fail failed"
 [ $fail -eq 0 ]

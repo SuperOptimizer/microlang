@@ -163,7 +163,8 @@ Names in the template that end in `_` are new at each expansion, so temporaries 
 **Slices.** `[]T` is `{p:*T n:i64}`: `a[lo..hi]` slices an array, a pointer or a slice, `a[]` is all of an array,
 `s[i]` indexes, `s.n` and `s.p` are its length and pointer. An array passed or assigned where a slice is wanted
 becomes a slice of all of it. `pr` prints a slice or an array as `[1 2 3]`, and a `[]u8` as its text. There are
-no bounds checks. `==`, `!=`, `<` ... of slices and arrays compare what they hold, element by element (`<` puts
+no bounds checks, but with `-g` an index of a slice or an array is checked: out of it, the program prints
+`file:line:col: index i is not below n` and aborts (in a debugger, it stops there). `==`, `!=`, `<` ... of slices and arrays compare what they hold, element by element (`<` puts
 the shorter first): `w == "the"`, `sort` of a `[][]u8`. A string literal is a `[N]u8`, so a slice where one is
 wanted, and a `*u8` to C; a `*u8` (a C string) becomes a `[]u8` where one is wanted, as long as `strlen` says. `hs x` hashes a number or what a slice holds (a `u64`).
 

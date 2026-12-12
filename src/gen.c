@@ -181,6 +181,31 @@ static u32 gen_xadd(Node *n);
 static u32 gen_asm(Node *n);
 static u32 gen_gm(Node *n);
 
+/* -g: idx below len, or "file:line:col: index i is not below n" on stderr and abort() (a debugger stops there) */
+static void bounds(Node *n, u32 idx, u32 len)
+{
+    u32 ok = ir_new_block(F), bad = ir_new_block(F), a[4];
+    char msg[300];
+    Node s;
+    ir_br(F, ir_ins(F, OP_ULT, IT_I32, idx, len), ok, bad);
+    F->cur = bad;
+    sprintf(msg, "%.200s:%lu:%lu: index %%ld is not below %%ld\n", n->file < ml_nfiles ? ml_files[n->file] : "?",
+            (unsigned long)n->line, (unsigned long)n->col);
+    memset(&s, 0, sizeof s);
+    s.s = msg;
+    s.n = (u32)strlen(msg);
+    a[0] = ir_const(F, IT_I64, 0);
+    ir_call(F, IT_I32, ir_addr(F, csym("fflush"), 0), a, 1, 1, 0); /* (what was printed first, out first) */
+    a[0] = ir_const(F, IT_I32, 2);
+    a[1] = ir_addr(F, str_sym(&s), 0);
+    a[2] = idx;
+    a[3] = len;
+    ir_call(F, IT_I32, ir_addr(F, csym("dprintf"), 0), a, 4, 2, 0);
+    ir_call(F, IT_VOID, ir_addr(F, csym("abort"), 0), a, 0, 0, 0);
+    ir_jmp(F, ok);
+    F->cur = ok;
+}
+
 /* the address of an assignable place; its type */
 static u32 lv_addr(Node *n, Ty **t)
 {
@@ -208,6 +233,9 @@ static u32 lv_addr(Node *n, Ty **t)
         Node *a = n->kid[1], *i = n->kid[2];
         u32 base = gen(a), idx = conv(gen(i), i->ty, t_i64);
         u64 esz = ty_size(decay(a->ty)->b);
+        if (opt_debug && !dev_gen && (a->ty->slice || node_aty(a)->k == K_ARR)) /* -g: the index checked */
+            bounds(n, idx, a->ty->slice ? ir_load(F, IT_I64, M_64, ir_ins(F, OP_ADD, IT_I64, base, ir_const(F, IT_I64, 8)))
+                                        : ir_const(F, IT_I64, node_aty(a)->n));
         if (a->ty->slice)
             base = ir_load(F, IT_I64, M_64, base);
         *t = decay(a->ty)->b;
