@@ -77,9 +77,27 @@ rdl =
     c = getchar
   ? c == -1 && s.n == 0: eof = 1
   s
-# text is []u8 (fm a b ... makes one, as pr would print it): cs a C string as a slice; eq and cat of any slices
+# rda: all of stdin, a new []u8; sp s: the words of s (between spaces, tabs, newlines), slices of s
+rda =
+  s:[]u8
+  c = getchar
+  @ c != -1
+    push &s c:u8
+    c = getchar
+  s
+sp s =
+  r = (&s)[0..0]
+  r.p = 0
+  a = 0
+  @ i 0..s.n+1
+    ? i == s.n || s[i] == ' ' || s[i] == 10 || s[i] == 9:
+      ? i > a: push &r s[a..i]
+      a = i+1
+  r
+# text is []u8 (fm a b ... makes one, as pr would print it): cs a C string as a slice; eq (==: slices are equal when
+# what they hold is) and cat of any slices
 cs p = p[0..strlen(p)]
-eq a b = a.n == b.n && memcmp(a.p b.p a.n*sz(a[0])) == 0
+eq a b = a == b
 cat a b =
   s = a
   s.p = malloc (a.n+b.n)*sz(a[0])
@@ -94,3 +112,39 @@ tab n f =
   s.p = 0
   @ i 0..n: push &s (? i f(i) v)
   s
+# maps [K]V: d[k] is k's value, made (zero) when k is not there; @ e d: each entry (a copy), e.k and e.v; d.n of them.
+# has d k: is k there (not making it); dl &d k: take k out (1 if it was there); top d: the entry of greatest v
+# (h 0 when d is empty)
+has d k =
+  ? !d.c: ^0
+  h = hs(k) | 1
+  i = h & (d.c-1)
+  @ d.p[i].h
+    ? d.p[i].h == h && d.p[i].k == k: ^1
+    i = (i+1) & (d.c-1)
+  0
+dl d k =
+  ? !has(*d k): ^0
+  m = d.c-1
+  h = hs(k) | 1
+  i = h & m
+  @ !(d.p[i].h == h && d.p[i].k == k): i = (i+1) & m
+  d.n -= 1
+  # each entry after it, up to a free place, moves into the gap unless its own place is between the gap and it
+  j = i
+  @ 1
+    d.p[i].h = 0
+    @ 1
+      j = (j+1) & m
+      ? !d.p[j].h: ^1
+      r = d.p[j].h & m
+      ? !(? i <= j (i < r && r <= j) (i < r || r <= j)): br
+    d.p[i] = d.p[j]
+    i = j
+top d =
+  j = -1
+  @ i 0..d.c: ? d.p[i].h && (j < 0 || d.p[i].v > d.p[j].v): j = i
+  ? j < 0:
+    d.p = calloc(1 sz(d.p[0]))
+    j = 0
+  d.p[j]

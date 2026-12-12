@@ -246,8 +246,15 @@ static Node *read_type(void)
             p++;
             return list2("[]", read_type(), 0, line, col);
         }
+        if (p < end && (idstart((u8)*p) || *p == '*' || *p == '[')) { /* [K]V: a map */
+            Node *k = read_type();
+            if (p >= end || *p != ']')
+                rerr("']' expected");
+            p++;
+            return list2("[]", k, read_type(), line, col);
+        }
         if (p >= end || *p < '0' || *p > '9')
-            rerr("an array type is [N]T, a slice's []T");
+            rerr("an array type is [N]T, a slice's []T, a map's [K]V");
         n = read_number();
         if (p >= end || *p != ']')
             rerr("']' expected");

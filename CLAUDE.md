@@ -21,3 +21,6 @@ abstraction, with Python-like surface syntax over s-expressions.
 - Generic functions and lambdas: check.c instance_of makes a copy (node_copy of the definition) per set of
   parameter types; a lambda's type is its own (Ty.lam), its env shared by its copies (Fn.capv).
 - Commits end with the session's Co-Authored-By / Claude-Session lines.
+- Maps `[K]V` (Ty.map, check.c ty_map): the checker rewrites `d[k]` to `*_mat(&d k)`, `hs` to `_hsb`/`_hsi`, slice
+  `==` to `_eqs`, and `@ e d` to a loop over `d.p[0..d.c]` skipping free places; those functions are ml, in the
+  prelude (main.c). `has`, `dl`, `top` are in lib/std.ml.

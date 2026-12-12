@@ -26,12 +26,15 @@ typedef struct Ty {
     u8 slice; /* a slice []T: the record {p:*T n:i64}, b is T */
     u8 lam;   /* a lambda's own type: the record {e:*u8}, the addresses of what it captured; lamfn its template */
     struct Fn *lamfn;
+    u8 map;   /* a map [K]V: the record {p:*E n:i64 c:i64}, n entries in c places (a power of two, or 0); b is E, the
+                 record {h:u64 k:K v:V}, h 0 in a free place */
 } Ty;
 extern Ty *t_void, *t_i8, *t_i16, *t_i32, *t_i64, *t_u8, *t_u16, *t_u32, *t_u64, *t_f32, *t_f64;
 Ty *ty_ptr(Ty *b);
 Ty *ty_arr(Ty *b, u32 n);
 Ty *ty_fn(Ty *ret, Ty **params, u32 n);
 Ty *ty_slice(Ty *b);
+Ty *ty_map(Ty *k, Ty *v);
 Ty *ty_lam(struct Fn *tf);
 Ty *node_aty(struct Node *n); /* a node's type, an array's own where the checker gave its first element's address */
 u64 ty_size(Ty *t);

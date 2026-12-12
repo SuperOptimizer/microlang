@@ -528,11 +528,13 @@ static void pr_flush(Buf *fmt, u32 *args, u32 na)
     fmt->len = 0;
 }
 
-/* a slice (or an array) printed as [a b c]: a loop of printf("%.*s<element>", i != 0, " ", element) */
-static void pr_seq(u32 base, u32 count, Ty *et)
+/* a slice (or an array) printed as [a b c]: a loop of printf("%.*s<element>", i != 0, " ", element); a map's places
+   (map: et is its entry record), the full ones as {k:v k:v} */
+static void pr_seq(u32 base, u32 count, Ty *et, int map)
 {
     u32 cap = 16, *args = (u32 *)xmalloc(cap * sizeof(u32)), na = 4;
-    u32 is_ = ir_new_slot(F, 8, 8), headb = ir_new_block(F), body = ir_new_block(F), exit_ = ir_new_block(F), i, p;
+    u32 is_ = ir_new_slot(F, 8, 8), ns = ir_new_slot(F, 8, 8), headb = ir_new_block(F), body = ir_new_block(F),
+        next = ir_new_block(F), exit_ = ir_new_block(F), i, p, done;
     Buf fmt;
     Node sp;
     memset(&fmt, 0, sizeof fmt);
@@ -540,18 +542,36 @@ static void pr_seq(u32 base, u32 count, Ty *et)
     sp.s = " ";
     sp.n = 1;
     store(ir_slot_addr(F, is_, 0), t_i64, ir_const(F, IT_I64, 0));
+    store(ir_slot_addr(F, ns, 0), t_i64, ir_const(F, IT_I64, 0));
     ir_jmp(F, headb);
     F->cur = headb;
     i = load(ir_slot_addr(F, is_, 0), t_i64);
     ir_br(F, ir_ins(F, OP_SLT, IT_I32, i, count), body, exit_);
     F->cur = body;
     p = ir_ins(F, OP_ADD, IT_I64, base, ir_ins(F, OP_MUL, IT_I64, i, ir_const(F, IT_I64, ty_size(et))));
+    if (map) {
+        u32 full = ir_new_block(F);
+        ir_br(F, ir_ins(F, OP_NE, IT_I32, load(p, t_u64), ir_const(F, IT_I64, 0)), full, next);
+        F->cur = full;
+    }
+    done = load(ir_slot_addr(F, ns, 0), t_i64);
     buf_put(&fmt, "%.*s", 4);
-    args[1] = ir_ins(F, OP_NE, IT_I32, i, ir_const(F, IT_I64, 0));
+    args[1] = ir_ins(F, OP_NE, IT_I32, done, ir_const(F, IT_I64, 0));
     args[2] = ir_addr(F, str_sym(&sp), 0);
     na = 3;
-    pr_val(&fmt, &args, &na, &cap, load(p, et), decay(et), 0);
+    if (map) {
+        Ty *kt = et->fty[1], *vt = et->fty[2];
+        u32 ka = ir_ins(F, OP_ADD, IT_I64, p, ir_const(F, IT_I64, et->foff[1]));
+        u32 va = ir_ins(F, OP_ADD, IT_I64, p, ir_const(F, IT_I64, et->foff[2]));
+        pr_val(&fmt, &args, &na, &cap, kt->k == K_REC ? ka : load(ka, kt), decay(kt), 0);
+        buf_u8(&fmt, ':');
+        pr_val(&fmt, &args, &na, &cap, vt->k == K_REC ? va : load(va, vt), decay(vt), 0);
+    } else
+        pr_val(&fmt, &args, &na, &cap, load(p, et), decay(et), 0);
     pr_flush(&fmt, args, na);
+    store(ir_slot_addr(F, ns, 0), t_i64, ir_ins(F, OP_ADD, IT_I64, done, ir_const(F, IT_I64, 1)));
+    ir_jmp(F, next);
+    F->cur = next;
     store(ir_slot_addr(F, is_, 0), t_i64, ir_ins(F, OP_ADD, IT_I64, i, ir_const(F, IT_I64, 1)));
     ir_jmp(F, headb);
     F->cur = exit_;
@@ -591,8 +611,16 @@ static void gen_pr(Node *n)
             buf_u8(&fmt, '[');
             pr_flush(&fmt, args, na);
             na = 1;
-            pr_seq(base, count, at->b);
+            pr_seq(base, count, at->b, 0);
             buf_u8(&fmt, ']');
+            continue;
+        }
+        if (at->map) {
+            buf_u8(&fmt, '{');
+            pr_flush(&fmt, args, na);
+            na = 1;
+            pr_seq(ir_load(F, IT_I64, M_64, v), ir_load(F, IT_I64, M_64, ir_ins(F, OP_ADD, IT_I64, v, ir_const(F, IT_I64, 16))), at->b, 1);
+            buf_u8(&fmt, '}');
             continue;
         }
         pr_val(&fmt, &args, &na, &cap, v, decay(a->ty), a->lit);

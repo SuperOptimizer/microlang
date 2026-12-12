@@ -13,7 +13,7 @@ def strip(path):
         s = "\n".join(l for l in s.split("\n") if not l.lstrip().startswith("#"))
     return "\n".join(l.rstrip() for l in s.split("\n") if l.strip())
 rows, tot = [], {"ml": 0, "c": 0, "py": 0}
-for t in ["fib", "sieve", "points", "sortsum", "lines", "kernel"]:
+for t in ["fib", "sieve", "points", "sortsum", "lines", "wc", "kernel"]:
     r = {}
     for k, ext in [("ml", ".ml"), ("c", ".cu" if t == "kernel" else ".c"), ("py", ".py")]:
         p = os.path.join(here, t + ext)

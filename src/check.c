@@ -8,7 +8,7 @@
 
 /* ---- types ---- */
 
-#define SCALAR(k, sz) {k, sz, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+#define SCALAR(k, sz) {k, sz, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 static Ty tv = SCALAR(K_VOID, 0), ti8 = SCALAR(K_INT, 1), ti16 = SCALAR(K_INT, 2), ti32 = SCALAR(K_INT, 4),
           ti64 = SCALAR(K_INT, 8), tu8 = SCALAR(K_UINT, 1), tu16 = SCALAR(K_UINT, 2), tu32 = SCALAR(K_UINT, 4),
           tu64 = SCALAR(K_UINT, 8), tf32 = SCALAR(K_FLT, 4), tf64 = SCALAR(K_FLT, 8);
@@ -95,6 +95,71 @@ Ty *ty_slice(Ty *b)
     buf_u8(&nm, 0);
     t->name = intern_cstr((char *)nm.p);
     buf_free(&nm);
+    t->next = derived;
+    derived = t;
+    return t;
+}
+
+/* a record made here, its fields laid out as rec lays them */
+static Ty *rec_of(const char *name, const char **fn, Ty **ft, u32 nf)
+{
+    Ty *t = (Ty *)xmalloc(sizeof(Ty));
+    u32 j;
+    memset(t, 0, sizeof *t);
+    t->k = K_REC;
+    t->sz = 8;
+    t->nf = nf;
+    t->fname = (u32 *)xmalloc(nf * sizeof(u32));
+    t->fty = (Ty **)xmalloc(nf * sizeof(Ty *));
+    t->foff = (u64 *)xmalloc(nf * sizeof(u64));
+    t->align = 1;
+    for (j = 0; j < nf; j++) {
+        u32 al = ty_align(ft[j]);
+        t->size = (t->size + al - 1) / al * al;
+        t->fname[j] = intern_cstr(fn[j]);
+        t->fty[j] = ft[j];
+        t->foff[j] = t->size;
+        t->size += ty_size(ft[j]);
+        if (al > t->align)
+            t->align = al;
+    }
+    t->size = (t->size + t->align - 1) / t->align * t->align;
+    t->done = 1;
+    t->name = intern_cstr(name);
+    return t;
+}
+
+/* [K]V: a hash map from K to V */
+Ty *ty_map(Ty *k, Ty *v)
+{
+    static const char *ef[] = {"h", "k", "v"}, *mf[] = {"p", "n", "c"};
+    Ty *t, *ft[3], *e;
+    Buf nm;
+    for (t = derived; t; t = t->next)
+        if (t->map && t->b->fty[1] == k && t->b->fty[2] == v)
+            return t;
+    memset(&nm, 0, sizeof nm);
+    buf_u8(&nm, '[');
+    ty_str(k, &nm);
+    buf_u8(&nm, ']');
+    ty_str(v, &nm);
+    buf_u8(&nm, 0);
+    ft[0] = t_u64;
+    ft[1] = k;
+    ft[2] = v;
+    {
+        char *en = (char *)xmalloc(nm.len + 16);
+        sprintf(en, "an entry of %s", (char *)nm.p);
+        e = rec_of(en, ef, ft, 3);
+        free(en);
+    }
+    ft[0] = ty_ptr(e);
+    ft[1] = t_i64;
+    ft[2] = t_i64;
+    t = rec_of((char *)nm.p, mf, ft, 3);
+    buf_free(&nm);
+    t->map = 1;
+    t->b = e;
     t->next = derived;
     derived = t;
     return t;
@@ -223,7 +288,7 @@ int is_type(Node *n)
     if (is_sym(n->kid[0], "*") && n->n == 2)
         return is_type(n->kid[1]);
     if (is_sym(n->kid[0], "[]"))
-        return n->n == 2 ? is_type(n->kid[1]) : n->n == 3 && n->kid[1]->k == N_INT && is_type(n->kid[2]);
+        return n->n == 2 ? is_type(n->kid[1]) : n->n == 3 && (n->kid[1]->k == N_INT || is_type(n->kid[1])) && is_type(n->kid[2]);
     return is_sym(n->kid[0], "fn") && n->n == 3 && n->kid[1]->k == N_LIST && is_type(n->kid[2]);
 }
 
@@ -268,6 +333,14 @@ Ty *ml_type(Node *n)
         if (e->k == K_VOID || (e->k == K_REC && !e->done))
             ml_error(n, "an array of %s", e->k == K_VOID ? "v" : "a record not yet complete");
         return ty_arr(e, (u32)n->kid[1]->i);
+    }
+    if (n->k == N_LIST && n->n == 3 && is_sym(n->kid[0], "[]")) { /* [K]V */
+        Ty *k = ml_type(n->kid[1]), *v = ml_type(n->kid[2]);
+        if (k->k == K_VOID || k->k == K_ARR || (k->k == K_REC && !k->slice))
+            ml_error(n->kid[1], "a map's key is a number, a pointer or a slice, not %s", tyname(k));
+        if (v->k == K_VOID || (v->k == K_REC && !v->done))
+            ml_error(n->kid[2], "a map of %s", v->k == K_VOID ? "v" : "a record not yet complete");
+        return ty_map(k, v);
     }
     ml_error(n, "a type expected");
     return 0;
@@ -379,7 +452,7 @@ static Var *var_new(Var **list, u32 name, Ty *t)
 }
 
 static const char *const keywords[] = {"fn", "ext", "do", "?", "@", "^", "br", "co", "pr", "sz", "rec", "mac", "gpu", "go", "sync",
-                                       "xadd", "gm", "sh", "fm", "mk", "gl", 0};
+                                       "xadd", "gm", "sh", "fm", "mk", "gl", "hs", 0};
 
 /* in a kernel: threadIdx, blockIdx, blockDim, gridDim (x y z each), and i = blockIdx * blockDim + threadIdx */
 static const char *const specials[] = {"tx", "ty", "tz", "bx", "by", "bz", "dx", "dy", "dz", "gx", "gy", "gz", "ix", "iy", "iz", 0};
@@ -408,6 +481,27 @@ static void declare_params(Fn *f, Node *list, u32 from, int is_ext);
 static const char *head(Node *n)
 {
     return n->k == N_LIST && n->n && n->kid[0]->k == N_SYM ? intern_str(n->kid[0]->sym) : 0;
+}
+
+/* (h a b), (h a): a form made here, at n's place */
+static Node *form(Node *at, const char *h, Node *a, Node *b)
+{
+    Node *l = node_list(at->line, at->col);
+    l->file = at->file;
+    node_add(l, node_sym(h, at->line, at->col));
+    if (a)
+        node_add(l, a);
+    if (b)
+        node_add(l, b);
+    return l;
+}
+
+/* "text" as a []u8: "text"[0..4] */
+static Node *str_slice(Node *s)
+{
+    Node *r = form(s, "..", node_new(N_INT, s->line, s->col), node_new(N_INT, s->line, s->col));
+    r->kid[2]->i = s->n;
+    return form(s, "[]", s, r);
 }
 
 static Ty *set(Node *n, Ty *t, int lit)
@@ -528,7 +622,7 @@ static int is_each(Cx *c, Node *n)
     if (!var_find(c->fn, x->sym))
         return 1;
     if (s->k == N_SYM && (v = var_find(c->fn, s->sym)) != 0)
-        return v->ty->k == K_ARR || v->ty->slice;
+        return v->ty->k == K_ARR || v->ty->slice || v->ty->map;
     return head(s) && strcmp(head(s), "[]") == 0 &&
            (s->n == 2 || (s->n == 3 && head(s->kid[2]) && strcmp(head(s->kid[2]), "..") == 0));
 }
@@ -781,6 +875,16 @@ static Ty *chk_list(Cx *c, Node *n)
             Ty *t;
             chk(c, n->kid[2]);
             t = node_aty(n->kid[2]);
+            if (t->map) { /* @ e d: e each entry of the map d (a copy), e.k and e.v: d.p[0..d.c], the free places skipped */
+                Node *d = n->kid[2], *r = form(d, "..", node_new(N_INT, d->line, d->col), form(d, ".", d, node_sym("c", d->line, d->col)));
+                n->kid[2] = form(d, "[]", form(d, ".", d, node_sym("p", d->line, d->col)), r);
+                node_add(n, 0);
+                for (k = n->n - 1; k > 3; k--)
+                    n->kid[k] = n->kid[k - 1];
+                n->kid[3] = form(d, "?", form(d, "!", form(d, ".", x, node_sym("h", d->line, d->col)), 0), form(d, "co", 0, 0));
+                chk(c, n->kid[2]);
+                t = node_aty(n->kid[2]);
+            }
             if (t->k != K_ARR && !t->slice) {
                 if (!var_find(c->fn, x->sym))
                     ml_error(x, "'%s' is not defined (and to loop over it, %s is not an array or a slice)", intern_str(x->sym), tyname(t));
@@ -820,6 +924,28 @@ static Ty *chk_list(Cx *c, Node *n)
         if (!c->loop)
             ml_error(n, "'%s' outside a loop", h);
         return set(n, t_void, 0);
+    }
+    if (strcmp(h, "hs") == 0) {
+        /* hs x: a hash of x, a u64; of a slice, of what it holds */
+        Node *x;
+        Ty *t;
+        if (na != 1)
+            ml_error(n, "hs x");
+        x = n->kid[1];
+        t = chk(c, x);
+        need_value(x);
+        if (t->slice) {
+            Node *s = node_new(N_INT, n->line, n->col);
+            s->i = ty_size(t->b);
+            n->kid[0] = node_sym("_hsb", n->line, n->col);
+            n->kid[1] = form(n, ":", form(n, ".", x, node_sym("p", n->line, n->col)), form(n, "*", node_sym("u8", n->line, n->col), 0));
+            node_add(n, form(n, "*", form(n, ".", x, node_sym("n", n->line, n->col)), s));
+        } else if (t->k == K_INT || t->k == K_UINT || t->k == K_FLT || t->k == K_PTR) {
+            n->kid[0] = node_sym("_hsi", n->line, n->col);
+            n->kid[1] = form(n, ":", x, node_sym("u", n->line, n->col));
+        } else
+            ml_error(n, "hs of %s", tyname(t));
+        return chk(c, n);
     }
     if (strcmp(h, "fm") == 0) {
         /* fm a b c: the text pr would print (no newline), a new []u8 (malloc'd) */
@@ -1138,6 +1264,17 @@ static Ty *chk_list(Cx *c, Node *n)
     }
     if (strcmp(h, "[]") == 0 && na == 2) {
         Ty *t = chk(c, n->kid[1]);
+        if (t->map) { /* d[k]: *_mat(&d k), k's place in d, made if not there */
+            Node *d = n->kid[1], *key = n->kid[2];
+            if (!is_lvalue(d))
+                ml_error(d, "a map indexed must be a variable or a place in memory");
+            if (key->k == N_STR && t->b->fty[1]->slice)
+                key = str_slice(key);
+            n->kid[0] = node_sym("*", n->line, n->col);
+            n->kid[1] = form(n, "_mat", form(n, "&", d, 0), key);
+            n->n = 2;
+            return chk(c, n);
+        }
         if (t->slice)
             t = ty_ptr(t->b);
         chk(c, n->kid[2]);
@@ -1194,6 +1331,20 @@ static Ty *chk_list(Cx *c, Node *n)
         Ty *a = chk(c, n->kid[1]), *b = chk(c, n->kid[2]);
         need_value(n->kid[1]);
         need_value(n->kid[2]);
+        if ((a->slice || b->slice) && (h[0] == '=' || h[0] == '!')) { /* slices are equal when what they hold is */
+            if (n->kid[1]->k == N_STR)
+                n->kid[1] = str_slice(n->kid[1]);
+            if (n->kid[2]->k == N_STR)
+                n->kid[2] = str_slice(n->kid[2]);
+            if (h[0] == '=')
+                n->kid[0] = node_sym("_eqs", n->line, n->col);
+            else {
+                n->kid[1] = form(n, "_eqs", n->kid[1], n->kid[2]);
+                n->kid[0] = node_sym("!", n->line, n->col);
+                n->n = 2;
+            }
+            return chk(c, n);
+        }
         if (ty_unify(a, n->kid[1]->lit, b, n->kid[2]->lit)->k == K_VOID || a->k == K_REC || b->k == K_REC)
             ml_error(n, "%s and %s cannot be compared", tyname(a), tyname(b));
         return set(n, t_i32, 0);

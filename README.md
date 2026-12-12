@@ -101,7 +101,7 @@ takes any record with `x` and `y`). Its `i64` copy is the function itself, its v
 value, or written as `name:T params = ...`. `main` returns `i32` (0 unless `^n`).
 
 **Types.** `i8 i16 i32 i64 u8 u16 u32 u64 f32 f64`, with `i` = `i64`, `u` = `u64`, `f` = `f64`, `b` = `u8`,
-`v` = nothing. `*T` is a pointer, `[N]T` an array, `[]T` a slice, a record's name a record. Integer and float literals have no type of their own: they take
+`v` = nothing. `*T` is a pointer, `[N]T` an array, `[]T` a slice, `[K]V` a map, a record's name a record. Integer and float literals have no type of their own: they take
 the type of the other operand, so `x:u8 + 1` is a `u8` (`i64` / `f64` when nothing else decides). Comparisons give
 `i32`. Narrow integers wrap. `e:T` converts. Pointers convert to and from integers and other pointers without
 ceremony.
@@ -116,7 +116,7 @@ ceremony.
 | `? c a b`, `? c1 a c2 b e` | if / elif / else; a value when there is an else |
 | `@ c body...` | while |
 | `@ i a..b body...`, `@ i a..b..s` | for i from a up to b-1 (by s; a step below 0 counts down, while i > b) |
-| `@ x s body...` | for each element of an array or slice (x new, or s plainly one) |
+| `@ x s body...` | for each element of an array or slice, each entry of a map (x new, or s plainly one) |
 | `br`, `co` | break, continue |
 | `^e`, `^` | return |
 | `pr a b ...` | print, space-separated, newline; a format from the types (`%s` for `*u8`) |
@@ -156,13 +156,26 @@ Names in the template that end in `_` are new at each expansion, so temporaries 
 **Slices.** `[]T` is `{p:*T n:i64}`: `a[lo..hi]` slices an array, a pointer or a slice, `a[]` is all of an array,
 `s[i]` indexes, `s.n` and `s.p` are its length and pointer. An array passed or assigned where a slice is wanted
 becomes a slice of all of it. `pr` prints a slice or an array as `[1 2 3]`, and a `[]u8` as its text. There are
-no bounds checks.
+no bounds checks. `==` and `!=` of slices compare what they hold (a string literal is a `[]u8` there):
+`w == "the"`. `hs x` hashes a number or what a slice holds (a `u64`).
 
     sum s:[]i =
       t = 0
       @ x s: t += x
       t
     pr sum(a) sum(a[2..5]) "hello world"[0..5]
+
+**Maps.** `[K]V` maps keys `K` (a number, a pointer or a slice) to values `V`; a variable of one starts empty.
+`d[k]` is k's value as a place (`d[k] += 1`), made, zeroed, when k is not there. `d.n` is how many keys there are;
+`@ e d` visits the entries (copies; `e.k`, `e.v`) in no set order; `pr` prints `{k:v k:v}`. With `use std`:
+`has d k` asks without making k, `dl &d k` takes it out, `top d` is the entry of greatest value. A map is a hash
+table, open addressing with linear probing (`lib/std.ml` and the prelude in `src/main.c` hold its code, in ml).
+
+    use std
+    c:[[]u8]i
+    @ w sp(rda): c[w] += 1
+    t = top(c)
+    pr c.n t.k t.v
 
 **Functions as values.** `fn(T...)R` is the type of a function. A function's bare name (when it has parameters)
 or `&f` is its address; anything of a function type can be called, `f(x)`. Function values convert to and from
@@ -209,8 +222,9 @@ compiled for the device too.
 `mn`, `mx`, `cnt s f`, `any s f`, `all s f`, `find s v` (an index or -1), `fill s v`, `iota`, `rev`, `sort`, `tab n f` (a new slice of f(0) .. f(n-1)), and the
 macro `sw a b`. They take slices; an array given to an untyped parameter is a slice of all of it. `push &s v` and
 `pop(&s)` grow and shrink a slice (start with `s:[]T`; it is realloc'd at powers of two). `rdi`, `rdf` read a
-number from stdin, `rdl` a line as a new `[]u8`; `eof` is 1 once input ran out. Text is `[]u8`: `cs p` makes
-one of a C string, `eq a b` and `cat a b` compare and join any two slices.
+number from stdin, `rdl` a line as a new `[]u8`, `rda` all of stdin; `eof` is 1 once input ran out. Text is
+`[]u8`: `cs p` makes one of a C string, `sp s` splits it at blanks (a slice of slices of it), `eq a b` and
+`cat a b` compare and join any two slices. `has`, `dl`, `top` are for maps.
 
     use std
     main =
