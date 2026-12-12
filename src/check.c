@@ -958,8 +958,30 @@ static Ty *chk_list(Cx *c, Node *n)
             if (ty_isnum(t) && ty_isnum(b)) {
                 t = ty_unify(t, lit, b, n->kid[k]->lit);
                 lit = lit && n->kid[k]->lit;
-            } else if (node_aty(n->kid[k]) != node_aty(n->kid[1]))
+            } else if (node_aty(n->kid[k]) != node_aty(n->kid[1]) &&
+                       !((node_aty(n->kid[k])->k == K_ARR || node_aty(n->kid[k])->slice) &&
+                         (node_aty(n->kid[1])->k == K_ARR || node_aty(n->kid[1])->slice) &&
+                         node_aty(n->kid[k])->b == node_aty(n->kid[1])->b))
                 ml_error(n->kid[k], "%s in an array of %s", tyname(node_aty(n->kid[k])), tyname(node_aty(n->kid[1])));
+        }
+        { /* text, and arrays of other lengths or slices of the same element: an array of slices */
+            int sl = 0, ok = 1;
+            Ty *e = 0;
+            for (k = 1; k < n->n && ok; k++) {
+                Ty *a = node_aty(n->kid[k]);
+                if (a->k != K_ARR && !a->slice)
+                    ok = 0;
+                else {
+                    ok = !e || a->b == e;
+                    e = a->b;
+                    sl |= n->kid[k]->k == N_STR || a->slice || a != node_aty(n->kid[1]);
+                }
+            }
+            if (ok && sl) {
+                for (k = 1; k < n->n; k++)
+                    can_assign(n->kid[k], ty_slice(e), n->kid[k]->ty);
+                return set(n, ty_arr(ty_slice(e), na), 0);
+            }
         }
         if (lit)
             t = declared_type(n->kid[1]) == t_f64 || t->k == K_FLT ? t_f64 : t_i64;
