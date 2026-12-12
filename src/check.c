@@ -444,13 +444,31 @@ static Var *lookup(Fn *f, u32 name)
 Fn *fns;
 Var *globals;
 
-Fn *fn_find(u32 name)
+/* the function a name means in the file being checked (fn_file): its own, else one of a file it uses, else any */
+static u32 fn_file = 0xffff;
+
+static Fn *fn_any(u32 name)
 {
     Fn *f;
     for (f = fns; f; f = f->next)
         if (f->name == name)
             return f;
     return 0;
+}
+
+Fn *fn_find(u32 name)
+{
+    Fn *f, *seen = 0, *any = 0;
+    for (f = fns; f; f = f->next)
+        if (f->name == name) {
+            if (!f->shared || fn_file == 0xffff || f->file == fn_file)
+                return f;
+            if (!seen && ml_deps[fn_file][f->file >> 3] >> (f->file & 7) & 1)
+                seen = f;
+            if (!any)
+                any = f;
+        }
+    return seen ? seen : any;
 }
 
 static Var *var_find(Fn *f, u32 name)
@@ -585,6 +603,21 @@ static void can_assign(Node *at, Ty *to, Ty *from)
 {
     if (to->slice && from == at->ty)
         from = node_aty(at);
+    if (to == ty_slice(t_u8) && from == ty_ptr(t_u8) && fn_find(intern_cstr("_cs"))) { /* a C string as a slice: (_cs p) */
+        Node *p = node_new(N_INT, at->line, at->col);
+        *p = *at;
+        at->k = N_LIST;
+        at->n = 0;
+        at->kid = 0;
+        at->var = 0;
+        at->op = at->paren = 0;
+        node_add(at, node_sym("_cs", at->line, at->col));
+        node_add(at, p);
+        at->fn = fn_find(intern_cstr("_cs"));
+        at->ty = to;
+        at->lit = 0;
+        return;
+    }
     if (from->lam && to->k == K_FN) {
         /* a lambda where a function's address is wanted: its copy for those parameters, which must capture nothing */
         Fn *g;
@@ -715,6 +748,11 @@ static Fn *instance_of(Fn *f, Ty **ts, Node *at)
             return g;
     memset(&nm, 0, sizeof nm);
     buf_put(&nm, intern_str(f->name), strlen(intern_str(f->name)));
+    if (f->shared) {
+        char fb[16];
+        sprintf(fb, ".%u", (unsigned)f->file);
+        buf_put(&nm, fb, strlen(fb));
+    }
     buf_put(&nm, "_", 1);
     for (k = 0; k < f->nparams; k++) {
         buf_u8(&nm, '_');
@@ -725,6 +763,7 @@ static Fn *instance_of(Fn *f, Ty **ts, Node *at)
     g = fn_add(intern_cstr((char *)nm.p), at);
     buf_free(&nm);
     g->def = d;
+    g->file = f->file;
     g->ret = f->ret_said ? f->ret : 0;
     g->ret_said = f->ret_said;
     g->lambda = f->lambda;
@@ -1114,8 +1153,9 @@ static Ty *chk_list(Cx *c, Node *n)
             Node *d = node_list(n->line, n->col);
             Fn *f;
             sprintf(name, "__ml_fn_%lu_%lu", (unsigned long)n->line, (unsigned long)n->col);
-            for (k = 1; fn_find(intern_cstr(name)); k++) /* (a lambda in each copy of a generic function) */
+            for (k = 1; fn_any(intern_cstr(name)); k++) /* (a lambda in each copy of a generic function) */
                 sprintf(name, "__ml_fn_%lu_%lu_%lu", (unsigned long)n->line, (unsigned long)n->col, (unsigned long)k);
+            d->file = n->file;
             node_add(d, n->kid[0]);
             node_add(d, node_sym(name, n->line, n->col));
             for (k = 1; k < n->n; k++)
@@ -1813,9 +1853,11 @@ static void check_fn(Fn *f)
     u32 k;
     Ty *last = t_void;
     Node *lastn = 0;
+    u32 file = fn_file;
     memset(&c, 0, sizeof c);
     c.fn = f;
     f->state = 1;
+    fn_file = d->file;
     for (k = 3; k < d->n; k++) {
         last = chk(&c, d->kid[k]);
         lastn = d->kid[k];
@@ -1832,6 +1874,7 @@ static void check_fn(Fn *f)
         f->ret = is_main ? t_i32 : t ? t : t_void;
     }
     f->state = 2;
+    fn_file = file;
 }
 
 static Ty *fn_ret(Fn *f)
@@ -1863,10 +1906,16 @@ static u32 decl_name(Node *n, Ty **t, Ty *dflt)
 
 static Fn *fn_add(u32 name, Node *at)
 {
-    Fn *f = fn_find(name), **pp;
-    if (f && !f->ext)
-        ml_error(at, "'%s' is defined twice", intern_str(name));
-    if (f) { /* a declaration of the program's replaces the prelude's */
+    Fn *f, **pp;
+    int shared = 0;
+    for (f = fns; f; f = f->next)
+        if (f->name == name && !f->ext) {
+            if (f->file == at->file)
+                ml_error(at, "'%s' is defined twice", intern_str(name));
+            f->shared = shared = 1; /* (each file's calls are of its own) */
+        }
+    f = fn_any(name);
+    if (f && f->ext) { /* a declaration of the program's replaces the prelude's */
         for (pp = &fns; *pp != f; pp = &(*pp)->next)
             ;
         *pp = f->next;
@@ -1874,6 +1923,8 @@ static Fn *fn_add(u32 name, Node *at)
     f = (Fn *)xmalloc(sizeof(Fn));
     memset(f, 0, sizeof *f);
     f->name = name;
+    f->file = at->file;
+    f->shared = (u8)shared;
     for (pp = &fns; *pp; pp = &(*pp)->next)
         ;
     *pp = f;

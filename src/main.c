@@ -68,6 +68,7 @@ static const char *const prelude[] = {
     "  x = (x ^ (x>>30)) * 0xbf58476d1ce4e5b9",
     "  x = (x ^ (x>>27)) * 0x94d049bb133111eb",
     "  x ^ (x>>31)",
+    "_cs p:*u8 = p[0..strlen(p)]", /* a *u8 where a []u8 is wanted */
     "_eqs a b = a.n == b.n && memcmp(a.p b.p a.n*sz(a[0])) == 0",
     /* < > <= >= of slices: (_cmp a b) against 0, element by element, then the shorter first */
     "_cmp a b =",

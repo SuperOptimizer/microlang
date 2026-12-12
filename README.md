@@ -111,7 +111,8 @@ ceremony.
 `x:u8 = 250`). It lives for the whole function, as in Python; a later `@ x s` may make a loop's `x` again with
 another type. A function sees the globals of its own file and of the files that file uses, not of the files
 that use it: a library's `i` or `n` is its own local whatever globals the program has, while a program reads and
-sets std's `eof`.
+sets std's `eof`. Functions are found the same way: a program may define its own `push` or `sum`; its
+calls are of its own, std's of std's.
 
 **Forms.**
 
@@ -164,7 +165,7 @@ Names in the template that end in `_` are new at each expansion, so temporaries 
 becomes a slice of all of it. `pr` prints a slice or an array as `[1 2 3]`, and a `[]u8` as its text. There are
 no bounds checks. `==`, `!=`, `<` ... of slices and arrays compare what they hold, element by element (`<` puts
 the shorter first): `w == "the"`, `sort` of a `[][]u8`. A string literal is a `[N]u8`, so a slice where one is
-wanted, and a `*u8` to C. `hs x` hashes a number or what a slice holds (a `u64`).
+wanted, and a `*u8` to C; a `*u8` (a C string) becomes a `[]u8` where one is wanted, as long as `strlen` says. `hs x` hashes a number or what a slice holds (a `u64`).
 
 `+ - * / % & | ^ << >>` with a slice (of numbers) on either side work element by element, a number on the other side
 standing for each element: `a*b + 1` is a new slice (`mk`, of the shorter's length), `-s` is `0 - s`, and `s += t`,

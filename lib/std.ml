@@ -159,6 +159,37 @@ cat a b =
   memcpy s.p+a.n b.p b.n*sz(b[0])
   s.n = a.n+b.n
   s
+# jn s sep: the pieces of s joined, sep between them (a new []u8); fs s t: where t is first in s (-1: nowhere);
+# rp s a b: s with each a made b (new); tr s: s without the blanks around it (a slice of it); up s, lo s: in
+# upper, lower case (new)
+jn s:[][]u8 sep:[]u8 =
+  r:[]u8
+  @ i 0..s.n
+    ? i: @ c sep: push &r c
+    @ c s[i]: push &r c
+  r
+fs s:[]u8 t:[]u8 =
+  @ i 0..s.n-t.n+1: ? s[i..i+t.n] == t: ^i
+  -1
+rp s:[]u8 a:[]u8 b:[]u8 =
+  r:[]u8
+  i = 0
+  @ i < s.n
+    ? a.n && i+a.n <= s.n && s[i..i+a.n] == a:
+      @ c b: push &r c
+      i += a.n
+    :
+      push &r s[i]
+      i += 1
+  r
+tr s:[]u8 =
+  a = 0
+  b = s.n
+  @ a < b && (s[a] == ' ' || s[a] == 9 || s[a] == 10 || s[a] == 13): a += 1
+  @ b > a && (s[b-1] == ' ' || s[b-1] == 9 || s[b-1] == 10 || s[b-1] == 13): b -= 1
+  s[a..b]
+up s:[]u8 = mp(s \c: ? c >= 'a' && c <= 'z' c-32 c)
+lo s:[]u8 = mp(s \c: ? c >= 'A' && c <= 'Z' c+32 c)
 # tab n f: a new slice of f(0) ... f(n-1); mp s f: of f(x) for each x of s; fl s f: the x of s for which f(x)
 # (? 0: v = f(..) gives v f's type, calling nothing)
 tab n f =

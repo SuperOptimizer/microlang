@@ -480,7 +480,10 @@ static Fn *libc_fn(const char *name)
 static u32 fn_sym(Fn *f)
 {
     if (!f->sym) {
-        f->sym = obj_named_sym(O, f->name);
+        char b[160];
+        if (f->shared) /* name.file: another file has a function of its name */
+            sprintf(b, "%.140s.%u", intern_str(f->name), (unsigned)f->file);
+        f->sym = obj_named_sym(O, f->shared ? intern_cstr(b) : f->name);
         O->syms[f->sym].global = (u8)!f->lambda;
     }
     return f->sym;

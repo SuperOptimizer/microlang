@@ -111,6 +111,8 @@ struct Var {
 };
 struct Fn {
     u32 name;
+    u16 file;    /* the file that defines it */
+    u8 shared;   /* another file defines a function of its name too: its symbol is name.file */
     Ty *ret;     /* 0 until known */
     u8 state;    /* 0 not checked, 1 being checked, 2 checked */
     u8 ext;      /* defined elsewhere (C) */
