@@ -1419,7 +1419,7 @@ static Ty *chk_list(Cx *c, Node *n)
     {
         Var *v = var_find(c->fn, n->kid[0]->sym);
         Ty *r = rec_find(n->kid[0]->sym);
-        if (v)
+        if (v && !fn_find(n->kid[0]->sym)) /* (a variable that cannot be called does not hide a function: ks = ks(d)) */
             ml_error(n, "'%s' is a variable, not a function", h);
         if (r) { /* P(a b): a record, its fields in order, the rest zero */
             if (na > r->nf)

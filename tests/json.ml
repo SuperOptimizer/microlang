@@ -61,13 +61,13 @@ out j:*J =
       out j.a[x]
     putchar ']'
   ? j.k == 5:
-    kk = ks(j.o)
-    sort kk
+    ks = ks(j.o)
+    sort ks
     putchar '{'
-    @ x 0..kk.n
+    @ x 0..ks.n
       ? x: putchar ','
-      printf "\"%.*s\":" kk[x].n:i32 kk[x].p
-      out j.o[kk[x]]
+      printf "\"%.*s\":" ks[x].n:i32 ks[x].p
+      out j.o[ks[x]]
     putchar '}'
 r = val
 out r
