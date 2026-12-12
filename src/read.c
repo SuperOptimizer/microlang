@@ -313,8 +313,25 @@ static Node *primary(void)
             g->paren = 1;
         return g;
     }
-    if (*p == '[' && p + 1 < end && p[1] >= '0' && p[1] <= '9')
-        return read_type(); /* [4]f: a type, as sz takes */
+    if (*p == '[') {
+        /* [4]f: a type, as sz takes; [a b c]: an array, (ar a b c) */
+        const char *q = p + 1;
+        Node *g, *l;
+        u32 k;
+        while (q < end && *q >= '0' && *q <= '9')
+            q++;
+        if (q > p + 1 && q + 1 < end && *q == ']' && (idstart((u8)q[1]) || q[1] == '*' || q[1] == '['))
+            return read_type();
+        p++;
+        g = read_group(']', line, col, 1);
+        if (!g->n)
+            rerr("an array of nothing");
+        l = node_list(line, col);
+        node_add(l, node_sym("ar", line, col));
+        for (k = 0; k < g->n; k++)
+            node_add(l, g->kid[k]);
+        return l;
+    }
     rerr("an expression expected");
     return 0;
 }
@@ -796,6 +813,21 @@ static Node *convert(Line *L, int top, Node **tail)
                         node_add(d, kv[j]);
                     node_add(fn, d);
                 }
+                free(kids.v);
+                *tail = 0;
+                return fn;
+            }
+            if (eq == 1 && L->it.v[0]->k == N_LIST && L->it.v[0]->n == 1 && !L->it.v[0]->paren && L->it.v[0]->kid[0]->k == N_SYM &&
+                (rhs || nk)) { /* name() = expr: a function of no parameters, also in a script */
+                fn = node_list(L->line, L->col);
+                node_add(fn, node_sym("fn", L->line, L->col));
+                node_add(fn, L->it.v[0]->kid[0]);
+                node_add(fn, node_list(L->line, L->col));
+                if (rhs)
+                    node_add(fn, rhs);
+                else
+                    for (j = 0; j < nk; j++)
+                        node_add(fn, kv[j]);
                 free(kids.v);
                 *tail = 0;
                 return fn;

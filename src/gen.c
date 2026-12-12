@@ -826,6 +826,16 @@ static u32 gen_list(Node *n)
         return gen_xadd(n);
     if (is(h, "gm") && (na == 1 || na == 2))
         return gen_gm(n);
+    if (is(h, "ar")) { /* [a b c]: a slot of the array, filled */
+        Ty *at = n->ty, *et = at->b;
+        u32 s = new_slot(at), base = ir_slot_addr(F, s, 0);
+        for (k = 1; k < n->n; k++) {
+            Node *e = n->kid[k];
+            u32 a = k > 1 ? ir_ins(F, OP_ADD, IT_I64, base, ir_const(F, IT_I64, (k - 1) * ty_size(et))) : base;
+            store(a, et, conv(gen(e), node_aty(e), et));
+        }
+        return base;
+    }
     if (is(h, "mk") && na == 2) { /* calloc(n, sz(T)), as a []T of n */
         u32 a[2], cnt = conv(gen(n->kid[2]), n->kid[2]->ty, t_i64);
         a[0] = cnt;

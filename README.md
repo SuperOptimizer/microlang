@@ -78,8 +78,8 @@ Precedence, lowest first: `= += -= *= /= %= &= |= ^= <<= >>=` (right to left), `
 ## The language
 
 **Scripts.** A file without a `main` whose top level has statements is a script: they are `main`'s body, in
-order, and their variables are `main`'s (`name = expr` there is an assignment, not a function), unless a function
-of the file uses one; then it is a global, given its value where the statement stands (`(gl name expr)`).
+order, and their variables are `main`'s (`name = expr` there is an assignment, not a function: `name() = expr`
+and `name =` over an indented block are functions of no parameters), unless a function of the file uses one; then it is a global, given its value where the statement stands (`(gl name expr)`).
 
     n = 100000
     s = mk u8 n
@@ -122,6 +122,7 @@ ceremony.
 | `pr a b ...` | print, space-separated, newline; a format from the types (`%s` for `*u8`) |
 | `fm a b ...` | what `pr` would print (no newline), as a new `[]u8` |
 | `mk T n` | a new `[]T` of n, cleared (calloc) |
+| `[a b c]` | an array of them, `(ar a b c)` (`@ d [1 -1 w -w]`; it becomes a slice where one is wanted) |
 | `sz(T)`, `sz(e)` | size in bytes, of a type or of an expression's type (e not evaluated) |
 | `do a b ...` | sequence; its value is the last |
 | `*p`, `&x`, `p[i]`, `p+n`, `p-q` | memory, scaled as in C |

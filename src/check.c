@@ -452,7 +452,7 @@ static Var *var_new(Var **list, u32 name, Ty *t)
 }
 
 static const char *const keywords[] = {"fn", "ext", "do", "?", "@", "^", "br", "co", "pr", "sz", "rec", "mac", "gpu", "go", "sync",
-                                       "xadd", "gm", "sh", "fm", "mk", "gl", "hs", 0};
+                                       "xadd", "gm", "sh", "fm", "mk", "gl", "hs", "ar", 0};
 
 /* in a kernel: threadIdx, blockIdx, blockDim, gridDim (x y z each), and i = blockIdx * blockDim + threadIdx */
 static const char *const specials[] = {"tx", "ty", "tz", "bx", "by", "bz", "dx", "dy", "dz", "gx", "gy", "gz", "ix", "iy", "iz", 0};
@@ -925,6 +925,34 @@ static Ty *chk_list(Cx *c, Node *n)
             ml_error(n, "'%s' outside a loop", h);
         return set(n, t_void, 0);
     }
+    if (strcmp(h, "ar") == 0) {
+        /* [a b c]: an array of their type (numbers meet as arithmetic's do; literals alone are i64 or f64) */
+        Ty *t;
+        int lit;
+        if (!na)
+            ml_error(n, "an array of nothing");
+        t = chk(c, n->kid[1]);
+        need_value(n->kid[1]);
+        lit = n->kid[1]->lit;
+        for (k = 2; k < n->n; k++) {
+            Ty *b = chk(c, n->kid[k]);
+            need_value(n->kid[k]);
+            if (ty_isnum(t) && ty_isnum(b)) {
+                t = ty_unify(t, lit, b, n->kid[k]->lit);
+                lit = lit && n->kid[k]->lit;
+            } else if (node_aty(n->kid[k]) != node_aty(n->kid[1]))
+                ml_error(n->kid[k], "%s in an array of %s", tyname(node_aty(n->kid[k])), tyname(node_aty(n->kid[1])));
+        }
+        if (lit)
+            t = declared_type(n->kid[1]) == t_f64 || t->k == K_FLT ? t_f64 : t_i64;
+        if (!ty_isnum(t))
+            t = node_aty(n->kid[1]);
+        if (t->k == K_ARR)
+            ml_error(n, "an array of arrays: [N][M]T is not there yet");
+        for (k = 1; k < n->n; k++)
+            can_assign(n->kid[k], t, n->kid[k]->ty);
+        return set(n, ty_arr(t, na), 0);
+    }
     if (strcmp(h, "hs") == 0) {
         /* hs x: a hash of x, a u64; of a slice, of what it holds */
         Node *x;
@@ -1275,7 +1303,7 @@ static Ty *chk_list(Cx *c, Node *n)
             n->n = 2;
             return chk(c, n);
         }
-        if (t->slice)
+        if (t->slice || t->k == K_ARR)
             t = ty_ptr(t->b);
         chk(c, n->kid[2]);
         need_int(n->kid[2]);
