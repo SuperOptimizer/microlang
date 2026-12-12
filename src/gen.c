@@ -18,7 +18,7 @@ static int ity(Ty *t)
     switch (t->k) {
     case K_VOID: return IT_VOID;
     case K_FLT: return t->sz == 4 ? IT_F32 : IT_F64;
-    case K_PTR: case K_ARR: case K_REC: return IT_I64; /* (an array or a record: its address) */
+    case K_PTR: case K_ARR: case K_REC: case K_FN: return IT_I64; /* (an array or a record: its address) */
     default: return t->sz == 8 ? IT_I64 : IT_I32;
     }
 }
@@ -27,7 +27,7 @@ static int mem_kind(Ty *t)
 {
     switch (t->k) {
     case K_FLT: return t->sz == 4 ? M_F32 : M_F64;
-    case K_PTR: return M_64;
+    case K_PTR: case K_FN: return M_64;
     case K_INT: return t->sz == 1 ? M_8S : t->sz == 2 ? M_16S : t->sz == 4 ? M_32 : M_64;
     case K_UINT: return t->sz == 1 ? M_8U : t->sz == 2 ? M_16U : t->sz == 4 ? M_32 : M_64;
     }
@@ -403,8 +403,8 @@ static void pr_val(Buf *fmt, u32 **args, u32 *na, u32 *cap, u32 v, Ty *t, int li
     if (t->k == K_FLT) {
         f = "%g";
         v = conv(v, t, t_f64);
-    } else if (t->k == K_PTR)
-        f = t->b == t_u8 || t->b == t_i8 ? "%s" : "%p";
+    } else if (t->k == K_PTR || t->k == K_FN)
+        f = t->k == K_PTR && (t->b == t_u8 || t->b == t_i8) ? "%s" : "%p";
     else if (t->sz == 8)
         f = t->k == K_INT ? "%ld" : "%lu";
     else {
@@ -509,10 +509,28 @@ static u32 gen_assign(Node *n)
     return v;
 }
 
+/* a call through a function's address */
+static u32 gen_icall(Node *n)
+{
+    Ty *ft = n->kid[0]->ty, *rt = ft->b;
+    u32 *args = (u32 *)xmalloc((n->n + 1) * sizeof(u32)), k, callee = gen(n->kid[0]), v, res = 0, *argv = args;
+    if (rt->k == K_REC) {
+        res = ir_slot_addr(F, new_slot(rt), 0);
+        *args++ = res;
+    }
+    for (k = 1; k < n->n; k++)
+        args[k - 1] = conv(gen(n->kid[k]), n->kid[k]->ty, ft->fty[k - 1]);
+    v = ir_call(F, rt->k == K_REC ? IT_VOID : ity(rt), callee, argv, n->n - 1 + (res != 0), 0xffffffffU, 0);
+    free(argv);
+    return res ? res : v;
+}
+
 static u32 gen_list(Node *n)
 {
     const char *h = head(n);
     u32 na = n->n - 1, k, v;
+    if (n->op == 2)
+        return gen_icall(n);
     if (is(h, "do")) {
         v = 0;
         for (k = 1; k < n->n; k++)
@@ -562,6 +580,8 @@ static u32 gen_list(Node *n)
     if (na == 1 && is(h, "&")) {
         Ty *t;
         Node *e = n->kid[1];
+        if (e->k == N_SYM && !e->var)
+            return ir_addr(F, fn_sym(e->fn), 0);
         if (e->k == N_SYM && e->var->ty->k == K_ARR)
             return var_addr(e->var);
         return lv_addr(e, &t);
@@ -627,6 +647,8 @@ static u32 gen(Node *n)
     case N_STR:
         return ir_addr(F, str_sym(n), 0);
     case N_SYM:
+        if (!n->var) /* a function: its address */
+            return ir_addr(F, fn_sym(n->fn), 0);
         return load(var_addr(n->var), n->var->ty);
     }
     if (is(head(n), "sz"))

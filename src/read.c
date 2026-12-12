@@ -250,8 +250,26 @@ static Node *read_type(void)
         p++;
         return list2("[]", n, read_type(), line, col);
     }
-    if (p < end && idstart((u8)*p))
-        return read_ident();
+    if (p < end && idstart((u8)*p)) {
+        Node *id = read_ident();
+        if (is_sym(id, "fn") && p < end && *p == '(') { /* fn(i *u8)i: a function's type, (fn (i (* u8)) i) */
+            Node *ps = node_list(line, col), *l = node_list(line, col);
+            p++;
+            for (;;) {
+                while (p < end && (*p == ' ' || *p == ','))
+                    p++;
+                if (p < end && *p == ')')
+                    break;
+                node_add(ps, read_type());
+            }
+            p++;
+            node_add(l, id);
+            node_add(l, ps);
+            node_add(l, p < end && (idstart((u8)*p) || *p == '*' || *p == '[') ? read_type() : node_sym("v", line, col));
+            return l;
+        }
+        return id;
+    }
     rerr("a type expected");
     return 0;
 }

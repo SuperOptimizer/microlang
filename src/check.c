@@ -38,6 +38,26 @@ Ty *ty_ptr(Ty *b)
     return ty_derive(K_PTR, b, 0);
 }
 
+Ty *ty_fn(Ty *ret, Ty **params, u32 n)
+{
+    Ty *t;
+    for (t = derived; t; t = t->next)
+        if (t->k == K_FN && t->b == ret && t->nf == n && (n == 0 || memcmp(t->fty, params, n * sizeof(Ty *)) == 0))
+            return t;
+    t = (Ty *)xmalloc(sizeof(Ty));
+    memset(t, 0, sizeof *t);
+    t->k = K_FN;
+    t->b = ret;
+    t->sz = 8;
+    t->nf = n;
+    t->fty = (Ty **)xmalloc((n + 1) * sizeof(Ty *));
+    if (n)
+        memcpy(t->fty, params, n * sizeof(Ty *));
+    t->next = derived;
+    derived = t;
+    return t;
+}
+
 Ty *ty_arr(Ty *b, u32 n)
 {
     return ty_derive(K_ARR, b, n);
@@ -94,6 +114,18 @@ void ty_str(Ty *t, Buf *b)
     case K_PTR: buf_put(b, "*", 1); ty_str(t->b, b); break;
     case K_ARR: sprintf(tmp, "[%lu]", (unsigned long)t->n); buf_put(b, tmp, strlen(tmp)); ty_str(t->b, b); break;
     case K_REC: buf_put(b, intern_str(t->name), strlen(intern_str(t->name))); break;
+    case K_FN: {
+        u32 k;
+        buf_put(b, "fn(", 3);
+        for (k = 0; k < t->nf; k++) {
+            if (k)
+                buf_u8(b, ' ');
+            ty_str(t->fty[k], b);
+        }
+        buf_u8(b, ')');
+        ty_str(t->b, b);
+        break;
+    }
     }
 }
 
@@ -130,6 +162,18 @@ Ty *ml_type(Node *n)
     }
     if (n->k == N_LIST && n->n == 2 && is_sym(n->kid[0], "*"))
         return ty_ptr(ml_type(n->kid[1]));
+    if (n->k == N_LIST && n->n == 3 && is_sym(n->kid[0], "fn") && n->kid[1]->k == N_LIST) {
+        Ty *ps[64], *r = ml_type(n->kid[2]);
+        u32 j;
+        if (n->kid[1]->n > 64)
+            ml_error(n, "too many parameters");
+        for (j = 0; j < n->kid[1]->n; j++) {
+            ps[j] = ml_type(n->kid[1]->kid[j]);
+            if (ps[j]->k == K_VOID || ps[j]->k == K_ARR)
+                ml_error(n->kid[1]->kid[j], "a parameter of that type");
+        }
+        return ty_fn(r, ps, n->kid[1]->n);
+    }
     if (n->k == N_LIST && n->n == 3 && is_sym(n->kid[0], "[]") && n->kid[1]->k == N_INT) {
         Ty *e = ml_type(n->kid[2]);
         if (e->k == K_VOID || (e->k == K_REC && !e->done))
@@ -165,6 +209,8 @@ Ty *ty_unify(Ty *a, int la, Ty *b, int lb)
             return a->sz > b->sz ? a : b;
         return a->k == K_UINT ? a : b;
     }
+    if ((a->k == K_FN && (ty_isint(b) || b->k == K_PTR)) || (b->k == K_FN && (ty_isint(a) || a->k == K_PTR)))
+        return a->k == K_FN ? a : b;
     if (a->k == K_PTR && ty_isint(b))
         return a;
     if (b->k == K_PTR && ty_isint(a))
@@ -272,6 +318,11 @@ static void can_assign(Node *at, Ty *to, Ty *from)
         ml_error(at, "an array cannot be assigned");
     if (from->k == K_VOID)
         ml_error(at, "this has no value");
+    if (to->k == K_FN || from->k == K_FN) {
+        if (to == from || (to->k == K_FN && (from->k == K_PTR || ty_isint(from))) || (from->k == K_FN && to->k == K_PTR))
+            return;
+        ml_error(at, "%s cannot become %s", tyname(from), tyname(to));
+    }
     if (to->k == K_REC || from->k == K_REC) {
         if (to != from)
             ml_error(at, "%s cannot become %s", tyname(from), tyname(to));
@@ -293,6 +344,11 @@ static int is_lvalue(Node *n)
     if (h && strcmp(h, ".") == 0)
         return !n->op;
     return h && ((strcmp(h, "*") == 0 && n->n == 2) || strcmp(h, "[]") == 0);
+}
+
+static Ty *fn_type(Fn *f)
+{
+    return ty_fn(fn_ret(f), f->pty, f->nparams);
 }
 
 static Ty *chk_call(Cx *c, Node *n)
@@ -327,8 +383,26 @@ static Ty *chk_list(Cx *c, Node *n)
 {
     const char *h = head(n);
     u32 k, na = n->n - 1;
-    if (!h)
-        ml_error(n, n->n ? "only a name can be called" : "() is nothing");
+    if (!n->n)
+        ml_error(n, "() is nothing");
+    {
+        /* a call through a function's address: cb(x), s.f(x), table[i](x) */
+        Var *v = n->kid[0]->k == N_SYM ? var_find(c->fn, n->kid[0]->sym) : 0;
+        if (!h || (v && v->ty->k == K_FN)) {
+            Ty *ft = chk(c, n->kid[0]);
+            if (ft->k != K_FN)
+                ml_error(n, "only a function or a function's address can be called, not %s", tyname(ft));
+            if (na != ft->nf)
+                ml_error(n, "%s takes %lu argument%s, not %lu", tyname(ft), (unsigned long)ft->nf, ft->nf == 1 ? "" : "s",
+                         (unsigned long)na);
+            for (k = 1; k < n->n; k++) {
+                chk(c, n->kid[k]);
+                can_assign(n->kid[k], ft->fty[k - 1], n->kid[k]->ty);
+            }
+            n->op = 2;
+            return set(n, ft->b, 0);
+        }
+    }
     /* ---- forms ---- */
     if (strcmp(h, "do") == 0) {
         Ty *t = t_void;
@@ -538,6 +612,11 @@ static Ty *chk_list(Cx *c, Node *n)
     }
     if (na == 1 && strcmp(h, "&") == 0) {
         Node *e = n->kid[1];
+        if (e->k == N_SYM && !var_find(c->fn, e->sym) && fn_find(e->sym)) { /* &f: f's address, also of f() */
+            e->fn = fn_find(e->sym);
+            set(e, fn_type(e->fn), 0);
+            return set(n, e->ty, 0);
+        }
         chk(c, e);
         if (e->k == N_SYM && e->var && e->var->ty->k == K_ARR)
             return set(n, e->ty, 0);
@@ -656,8 +735,10 @@ static Ty *chk(Cx *c, Node *n)
         }
         n->var = var_find(c->fn, n->sym);
         if (!n->var) {
-            if (fn_find(n->sym))
-                ml_error(n, "'%s' is a function: functions are not values yet", s);
+            if (fn_find(n->sym)) { /* f: its address */
+                n->fn = fn_find(n->sym);
+                return set(n, fn_type(n->fn), 0);
+            }
             ml_error(n, "'%s' is not defined", s);
         }
         return set(n, n->var->ty->k == K_ARR ? ty_ptr(n->var->ty->b) : n->var->ty, 0);
