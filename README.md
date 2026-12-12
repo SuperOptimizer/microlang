@@ -1,0 +1,147 @@
+# microlang
+
+A small language with a dense surface syntax: Python-like on the surface, s-expressions underneath. It is meant to
+span the highest and lowest layers of abstraction in one language. `ml` is a front end of
+[mcc](https://github.com/SuperOptimizer/microc): it reads microlang, checks it, and writes mcc's SSA IR. From there,
+mcc's optimiser, x86-64 code generator, object writer and linker take over.
+
+    fib n = ? n<2 n fib(n-1)+fib(n-2)
+    main = pr fib(30)
+
+    $ ml -r fib.ml
+    832040
+    $ ml --sx fib.ml
+    (fn fib (n) (? (< n 2) n (+ (fib (- n 1)) (fib (- n 2)))))
+    (fn main () (pr (fib 30)))
+
+`fib` compiles to 15 instructions, with one of the two recursive calls turned into a loop by mcc.
+
+## Building
+
+    make MICROC=path/to/microc     # a checkout of SuperOptimizer/microc with `make` run in it
+    make test MICROC=...
+
+`MICROC` defaults to `../microc`. `ml` links mcc's sources (all but its `main.c`) and calls that tree's
+`build/stage0/mcc` to link programs. `ML_MCC=path` in the environment names another mcc. Target: x86-64 Linux.
+
+    ml prog.ml [-o prog]     compile and link (a.out)
+    ml -r prog.ml [args]     compile, run, exit with its status
+    ml -c prog.ml [-o x.o]   an object file, to link with C
+    ml --sx prog.ml          the program as s-expressions
+    ml --ir prog.ml          mcc's IR of each function, optimised
+    ml -O0 | -O1 | -O2       as mcc's
+
+## One syntax, two spellings
+
+Every program is a list of s-expressions. The surface syntax is a shorthand for them, and plain s-expressions are
+valid surface syntax too: `ml --sx` prints the canonical form, which reads back as the same program
+(`make test` checks this for every test). These three definitions are the same:
+
+    fib n = ? n<2 n fib(n-1)+fib(n-2)
+
+    fib n =
+      ? n < 2
+        n
+        fib(n - 1) + fib(n - 2)
+
+    (fn fib (n) (? (< n 2) n (+ (fib (- n 1)) (fib (- n 2)))))
+
+The reader's rules:
+
+| Written | Read as |
+| --- | --- |
+| `f a b` (a line) | `(f a b)`; a line of one element is that element |
+| lines indented under a line | more elements of its list |
+| a line ending in `:` | its indented lines become one element, `(do ...)` |
+| a line starting with `:` | adds to the list the line before it filled (else, elif) |
+| `:` inside a line | the rest of the line is one element: `? c: f x` is `(? c (f x))` |
+| `n-1`, `a*b+c` (no spaces) | infix, by precedence: `(+ (* a b) c)` |
+| `a + b` (spaces) | the same: an operator joins its neighbours, `f a + 1` is `(f (+ a 1))` |
+| `x = f a b` | assignment operators split the whole line: `(= x (f a b))` |
+| `+ a b` (operator first) | prefix: `(+ a b)` |
+| `f(a b)` | `(f a b)`; commas are spaces |
+| `a[i]` | `([] a i)` |
+| `e:T` | `(: e T)`: a declaration or a conversion |
+| `-x`, `!x`, `~x`, `*p`, `&x` | prefix operators, written against their operand |
+| `^e` | `(^ e)`: return |
+| `(...)` | a list, read with the same rules; `(a+b)` is what it holds, `(f)` a call |
+| `# ...` | a comment |
+
+Precedence, lowest first: `= += -= *= /= %= &= |= ^= <<= >>=` (right to left), `||`, `&&`,
+`== != < <= > >=`, `..`, `|`, `^`, `&`, `<< >>`, `+ -`, `* / %`, then prefix operators, then `f(..)`, `a[..]`,
+`.x` and `:T`.
+
+## The language
+
+**Top level.** `name params = body` defines a function, `name = constant` a global, `name:T` a zero global,
+`ext name:T params` declares a C function. A function's body is the rest of its line or the lines indented under
+it. Parameters are `i64` unless annotated (`p:*u8`). The return type is inferred from the returns and the last
+value, or written as `name:T params = ...`. `main` returns `i32` (0 unless `^n`).
+
+**Types.** `i8 i16 i32 i64 u8 u16 u32 u64 f32 f64`, with `i` = `i64`, `u` = `u64`, `f` = `f64`, `b` = `u8`,
+`v` = nothing. `*T` is a pointer, `[N]T` an array. Integer and float literals have no type of their own: they take
+the type of the other operand, so `x:u8 + 1` is a `u8` (`i64` / `f64` when nothing else decides). Comparisons give
+`i32`. Narrow integers wrap. `e:T` converts. Pointers convert to and from integers and other pointers without
+ceremony.
+
+**Variables.** A variable is declared by its first assignment (`x = 5`) or by its type (`x:i32`, which starts at 0;
+`x:u8 = 250`). It lives for the whole function, as in Python.
+
+**Forms.**
+
+| Form | Meaning |
+| --- | --- |
+| `? c a b`, `? c1 a c2 b e` | if / elif / else; a value when there is an else |
+| `@ c body...` | while |
+| `@ i a..b body...` | for i from a up to b-1 |
+| `br`, `co` | break, continue |
+| `^e`, `^` | return |
+| `pr a b ...` | print, space-separated, newline; a format from the types (`%s` for `*u8`) |
+| `sz(T)` | size in bytes |
+| `do a b ...` | sequence; its value is the last |
+| `*p`, `&x`, `p[i]`, `p+n`, `p-q` | memory, scaled as in C |
+| `&& \|\| !` | short-circuit logic |
+
+A bare name of a zero-parameter function is a call (`hi` is `hi()`), as are `br`, `co`, `^`, `pr`.
+
+**C.** `ext` declares any C function; `printf puts putchar getchar malloc calloc realloc free memcpy memset memcmp
+strlen strcmp atoi atol exit abs sqrt sin cos exp log pow fabs floor` are already declared, and a program's own
+`ext` of the same name replaces those. A call of an undeclared function is a call of C's that returns an `i32`, as
+in C89. Programs are linked with the C library and `-lm`.
+
+## Example
+
+    # primes below 100000
+    main =
+      n = 100000
+      s:*u8 = calloc n 1
+      c = 0
+      @ i 2..n
+        ? s[i]: co
+        c += 1
+        j = i*i
+        @ j<n
+          s[j] = 1
+          j += i
+      pr c
+
+More are in `tests/`.
+
+## How it is put together
+
+    source -> reader (src/read.c) -> s-expressions -> checker (src/check.c) -> typed nodes
+           -> generator (src/gen.c) -> mcc SSA IR -> mcc: opt_run, x64_gen, elf_write_obj -> mcc links
+
+| File | Role |
+| --- | --- |
+| `src/read.c` | the surface syntax: indentation, infix chains, terms, to nodes |
+| `src/sx.c` | nodes, diagnostics, the canonical s-expression printer |
+| `src/check.c` | types, names, declarations by assignment, inference of return types (recursion included) |
+| `src/gen.c` | IR: every variable a stack slot (mcc promotes them to SSA), control flow, calls, globals |
+| `src/main.c` | the driver, the C prelude, the few option globals of mcc's driver |
+
+## Not there yet
+
+Records, functions as values, closures, macros (the reader already produces the s-expressions they would
+transform), generics, slices, modules, GPU kernels through mcc's PTX back end, arm64 targets, and debug
+information.

@@ -1,0 +1,18 @@
+# microlang: working notes for Claude
+
+microlang (ml) is a front end of mcc (SuperOptimizer/microc): reader -> s-expressions -> checker -> mcc IR. The goal is a
+language that is as small and as dense in tokens as it can be, covering the highest to the lowest layers of
+abstraction, with Python-like surface syntax over s-expressions.
+
+## Build, test
+    make MICROC=<microc checkout with mcc built>   # default ../microc
+    make test MICROC=...                           # tests/run.sh: outputs, --sx round trip, error messages
+- A new test: tests/NAME.ml; the first run writes tests/NAME.out, which must then be checked by hand.
+- An error test: tests/err/NAME.ml, first line `# expect: TEXT`.
+
+## Rules
+- Strict C89 (-std=c89 -pedantic -Wall -Wextra -Werror), the style of microc.
+- `ml --sx` must read back to itself for every program: the canonical form is plain s-expressions.
+- Fix what mcc gets wrong in microc, not around it here.
+- Names that clash with mcc's (it is linked in whole): ty_int was one; prefix ours if the link complains.
+- Commits end with the session's Co-Authored-By / Claude-Session lines.

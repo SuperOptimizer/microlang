@@ -1,0 +1,100 @@
+/* microlang (ml): one small language whose surface reads like Python and whose core is s-expressions.
+   The reader turns the surface into nodes (lists, symbols, numbers, strings); the checker gives every node a type;
+   the generator writes mcc's SSA IR, which mcc optimises and compiles to machine code. Strict C89. */
+#ifndef ML_H
+#define ML_H
+
+#include "mcc.h"
+#include "ir.h"
+
+struct Node;
+/* ---- types ---- */
+enum { K_VOID, K_INT, K_UINT, K_FLT, K_PTR, K_ARR };
+typedef struct Ty {
+    u8 k;
+    u8 sz;           /* bytes of a scalar (pointers 8); of an array: its element's */
+    u32 n;           /* K_ARR: element count */
+    struct Ty *b;    /* K_PTR, K_ARR: what it points to / holds */
+    struct Ty *next; /* (the table of pointer and array types) */
+} Ty;
+extern Ty *t_void, *t_i8, *t_i16, *t_i32, *t_i64, *t_u8, *t_u16, *t_u32, *t_u64, *t_f32, *t_f64;
+Ty *ty_ptr(Ty *b);
+Ty *ty_arr(Ty *b, u32 n);
+u64 ty_size(Ty *t);
+int ty_isnum(Ty *t); /* integer or float */
+int ty_isint(Ty *t); /* K_INT or K_UINT */
+void ty_str(Ty *t, Buf *b);
+Ty *ml_type(struct Node *n); /* a type as written: i32, (* u8), ([] 10 f) */
+Ty *ty_unify(Ty *a, int la, Ty *b, int lb); /* where two values meet; la, lb: untyped numbers */
+
+/* ---- nodes ---- */
+enum { N_SYM, N_INT, N_FLT, N_STR, N_LIST };
+typedef struct Var Var;
+typedef struct Fn Fn;
+typedef struct Node {
+    u8 k;
+    u8 lit;  /* checker: a literal (or arithmetic of literals) whose type gives way to the other operand's */
+    u8 op;   /* reader: a symbol that stood alone as an operator */
+    u8 paren; /* reader: a list written in parentheses, ((f x)) is a list of one */
+    u32 line, col;
+    u32 sym; /* N_SYM: interned name */
+    u64 i;   /* N_INT */
+    double f; /* N_FLT */
+    char *s;  /* N_STR: bytes, NUL terminated; n is their count */
+    u32 n;    /* N_LIST: number of kids; N_STR: length */
+    struct Node **kid;
+    Ty *ty;   /* checker */
+    Var *var; /* checker: the variable a symbol (or a declaration) names */
+    Fn *fn;   /* checker: the function a call calls */
+} Node;
+
+Node *node_new(int k, u32 line, u32 col);
+Node *node_list(u32 line, u32 col);
+void node_add(Node *l, Node *k);
+Node *node_sym(const char *name, u32 line, u32 col);
+int is_sym(Node *n, const char *name);
+extern const char *src_name;
+void ml_error(Node *at, const char *fmt, ...);
+void ml_error_lc(u32 line, u32 col, const char *fmt, ...);
+
+/* read.c: the surface syntax to nodes. Returns the top-level forms in a list. */
+Node *ml_read(const char *text, size_t len);
+/* sx.c: a node as an s-expression */
+void sx_print(Node *n, Buf *b);
+
+/* ---- checker ---- */
+struct Var {
+    u32 name;
+    Ty *ty;
+    u8 global, param;
+    u32 sym;  /* global: object symbol */
+    u32 slot; /* local: stack slot (generator) */
+    Var *next;
+};
+struct Fn {
+    u32 name;
+    Ty *ret;     /* 0 until known */
+    u8 state;    /* 0 not checked, 1 being checked, 2 checked */
+    u8 ext;      /* defined elsewhere (C) */
+    u8 variadic;
+    u8 ret_said; /* the return type was written */
+    u32 nparams;
+    u32 *pname;
+    Ty **pty;
+    Node *def;   /* (fn ...) */
+    Var *vars;   /* its locals and parameters */
+    Ty *rets;    /* the types its returns gave, joined */
+    u8 has_ret;
+    u8 guessed;  /* a call was given i64 while what it returns was still being worked out */
+    u32 sym;     /* object symbol */
+    Fn *next;
+};
+extern Fn *fns;
+extern Var *globals;
+void check_program(Node *top);
+Fn *fn_find(u32 name);
+
+/* gen.c */
+void gen_program(Node *top, Obj *o, int dump_ir);
+
+#endif

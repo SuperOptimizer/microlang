@@ -1,0 +1,802 @@
+/* The checker: resolves names, gives every node a type, infers what functions return and what variables hold.
+   Variables are declared by their first assignment (x = 5) or by a type (x:i32), and live for the whole function.
+   Untyped numbers (n->lit) take the type of what they meet: x:u8 + 1 is a u8. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "ml.h"
+
+/* ---- types ---- */
+
+static Ty tv = {K_VOID, 0, 0, 0, 0}, ti8 = {K_INT, 1, 0, 0, 0}, ti16 = {K_INT, 2, 0, 0, 0}, ti32 = {K_INT, 4, 0, 0, 0},
+          ti64 = {K_INT, 8, 0, 0, 0}, tu8 = {K_UINT, 1, 0, 0, 0}, tu16 = {K_UINT, 2, 0, 0, 0}, tu32 = {K_UINT, 4, 0, 0, 0},
+          tu64 = {K_UINT, 8, 0, 0, 0}, tf32 = {K_FLT, 4, 0, 0, 0}, tf64 = {K_FLT, 8, 0, 0, 0};
+Ty *t_void = &tv, *t_i8 = &ti8, *t_i16 = &ti16, *t_i32 = &ti32, *t_i64 = &ti64, *t_u8 = &tu8, *t_u16 = &tu16, *t_u32 = &tu32,
+   *t_u64 = &tu64, *t_f32 = &tf32, *t_f64 = &tf64;
+static Ty *derived;
+
+static Ty *ty_derive(int k, Ty *b, u32 n)
+{
+    Ty *t;
+    for (t = derived; t; t = t->next)
+        if (t->k == k && t->b == b && t->n == n)
+            return t;
+    t = (Ty *)xmalloc(sizeof(Ty));
+    memset(t, 0, sizeof *t);
+    t->k = (u8)k;
+    t->b = b;
+    t->n = n;
+    t->sz = (u8)(k == K_PTR ? 8 : b->sz);
+    t->next = derived;
+    derived = t;
+    return t;
+}
+
+Ty *ty_ptr(Ty *b)
+{
+    return ty_derive(K_PTR, b, 0);
+}
+
+Ty *ty_arr(Ty *b, u32 n)
+{
+    return ty_derive(K_ARR, b, n);
+}
+
+u64 ty_size(Ty *t)
+{
+    return t->k == K_ARR ? t->n * ty_size(t->b) : t->k == K_VOID ? 1 : t->sz;
+}
+
+int ty_isint(Ty *t)
+{
+    return t->k == K_INT || t->k == K_UINT;
+}
+
+int ty_isnum(Ty *t)
+{
+    return ty_isint(t) || t->k == K_FLT;
+}
+
+void ty_str(Ty *t, Buf *b)
+{
+    char tmp[32];
+    switch (t->k) {
+    case K_VOID: buf_put(b, "v", 1); break;
+    case K_INT: sprintf(tmp, "i%d", t->sz * 8); buf_put(b, tmp, strlen(tmp)); break;
+    case K_UINT: sprintf(tmp, "u%d", t->sz * 8); buf_put(b, tmp, strlen(tmp)); break;
+    case K_FLT: sprintf(tmp, "f%d", t->sz * 8); buf_put(b, tmp, strlen(tmp)); break;
+    case K_PTR: buf_put(b, "*", 1); ty_str(t->b, b); break;
+    case K_ARR: sprintf(tmp, "[%lu]", (unsigned long)t->n); buf_put(b, tmp, strlen(tmp)); ty_str(t->b, b); break;
+    }
+}
+
+static const char *tyname(Ty *t)
+{
+    static char out[4][64];
+    static int k;
+    Buf b;
+    memset(&b, 0, sizeof b);
+    ty_str(t, &b);
+    buf_u8(&b, 0);
+    k = (k + 1) & 3;
+    strncpy(out[k], (char *)b.p, 63);
+    out[k][63] = 0;
+    buf_free(&b);
+    return out[k];
+}
+
+Ty *ml_type(Node *n)
+{
+    static const struct { const char *s; Ty **t; } names[] = {
+        {"i8", &t_i8}, {"i16", &t_i16}, {"i32", &t_i32}, {"i64", &t_i64}, {"u8", &t_u8}, {"u16", &t_u16},
+        {"u32", &t_u32}, {"u64", &t_u64}, {"f32", &t_f32}, {"f64", &t_f64}, {"i", &t_i64}, {"u", &t_u64},
+        {"f", &t_f64}, {"v", &t_void}, {"b", &t_u8}, {0, 0}};
+    int k;
+    if (n->k == N_SYM) {
+        for (k = 0; names[k].s; k++)
+            if (is_sym(n, names[k].s))
+                return *names[k].t;
+        ml_error(n, "unknown type '%s'", intern_str(n->sym));
+    }
+    if (n->k == N_LIST && n->n == 2 && is_sym(n->kid[0], "*"))
+        return ty_ptr(ml_type(n->kid[1]));
+    if (n->k == N_LIST && n->n == 3 && is_sym(n->kid[0], "[]") && n->kid[1]->k == N_INT) {
+        Ty *e = ml_type(n->kid[2]);
+        if (e->k == K_VOID)
+            ml_error(n, "an array of v");
+        return ty_arr(e, (u32)n->kid[1]->i);
+    }
+    ml_error(n, "a type expected");
+    return 0;
+}
+
+/* The type two values meet in (arithmetic, comparison, the arms of ?). An untyped number gives way. */
+Ty *ty_unify(Ty *a, int la, Ty *b, int lb)
+{
+    if (a->k == K_ARR)
+        a = ty_ptr(a->b);
+    if (b->k == K_ARR)
+        b = ty_ptr(b->b);
+    if (a == b)
+        return a;
+    if (a->k == K_VOID || b->k == K_VOID)
+        return t_void;
+    if (ty_isnum(a) && ty_isnum(b)) {
+        if (la != lb) {
+            Ty *l = la ? a : b, *o = la ? b : a;
+            return l->k == K_FLT && o->k != K_FLT ? l : o;
+        }
+        if (a->k == K_FLT || b->k == K_FLT) {
+            if (a->k == K_FLT && b->k == K_FLT)
+                return a->sz >= b->sz ? a : b;
+            return a->k == K_FLT ? a : b;
+        }
+        if (a->sz != b->sz)
+            return a->sz > b->sz ? a : b;
+        return a->k == K_UINT ? a : b;
+    }
+    if (a->k == K_PTR && ty_isint(b))
+        return a;
+    if (b->k == K_PTR && ty_isint(a))
+        return b;
+    if (a->k == K_PTR && b->k == K_PTR)
+        return a;
+    return t_void;
+}
+
+/* ---- names ---- */
+
+Fn *fns;
+Var *globals;
+
+Fn *fn_find(u32 name)
+{
+    Fn *f;
+    for (f = fns; f; f = f->next)
+        if (f->name == name)
+            return f;
+    return 0;
+}
+
+static Var *var_find(Fn *f, u32 name)
+{
+    Var *v;
+    for (v = f ? f->vars : 0; v; v = v->next)
+        if (v->name == name)
+            return v;
+    for (v = globals; v; v = v->next)
+        if (v->name == name)
+            return v;
+    return 0;
+}
+
+static Var *var_new(Var **list, u32 name, Ty *t)
+{
+    Var *v = (Var *)xmalloc(sizeof(Var)), **pp = list;
+    memset(v, 0, sizeof *v);
+    v->name = name;
+    v->ty = t;
+    while (*pp)
+        pp = &(*pp)->next;
+    *pp = v; /* in order: parameters first */
+    return v;
+}
+
+static const char *const keywords[] = {"fn", "ext", "do", "?", "@", "^", "br", "co", "pr", "sz", 0};
+
+static int is_keyword(u32 sym)
+{
+    int k;
+    for (k = 0; keywords[k]; k++)
+        if (strcmp(intern_str(sym), keywords[k]) == 0)
+            return 1;
+    return 0;
+}
+
+/* ---- expressions ---- */
+
+typedef struct Cx {
+    Fn *fn;
+    int loop;
+} Cx;
+
+static Ty *chk(Cx *c, Node *n);
+static Ty *fn_ret(Fn *f);
+
+static const char *head(Node *n)
+{
+    return n->k == N_LIST && n->n && n->kid[0]->k == N_SYM ? intern_str(n->kid[0]->sym) : 0;
+}
+
+static Ty *set(Node *n, Ty *t, int lit)
+{
+    n->ty = t;
+    n->lit = (u8)lit;
+    return t;
+}
+
+static void need_value(Node *n)
+{
+    if (n->ty->k == K_VOID)
+        ml_error(n, "this has no value");
+}
+
+static void need_int(Node *n)
+{
+    if (!ty_isint(n->ty))
+        ml_error(n, "an integer expected, not %s", tyname(n->ty));
+}
+
+static Ty *declared_type(Node *val)
+{
+    if (val->ty->k == K_VOID)
+        ml_error(val, "this has no value to give a variable");
+    if (val->lit)
+        return val->ty->k == K_FLT ? t_f64 : t_i64;
+    return val->ty;
+}
+
+static void can_assign(Node *at, Ty *to, Ty *from)
+{
+    if (to->k == K_ARR)
+        ml_error(at, "an array cannot be assigned");
+    if (from->k == K_VOID)
+        ml_error(at, "this has no value");
+    if ((ty_isnum(to) || to->k == K_PTR) && (ty_isnum(from) || from->k == K_PTR || from->k == K_ARR)) {
+        if ((to->k == K_PTR && from->k == K_FLT) || (to->k == K_FLT && (from->k == K_PTR || from->k == K_ARR)))
+            ml_error(at, "%s cannot become %s", tyname(from), tyname(to));
+        return;
+    }
+    ml_error(at, "%s cannot become %s", tyname(from), tyname(to));
+}
+
+static int is_lvalue(Node *n)
+{
+    const char *h = head(n);
+    if (n->k == N_SYM)
+        return n->var && n->var->ty->k != K_ARR;
+    return h && ((strcmp(h, "*") == 0 && n->n == 2) || strcmp(h, "[]") == 0);
+}
+
+static Ty *chk_call(Cx *c, Node *n)
+{
+    Fn *f = fn_find(n->kid[0]->sym);
+    u32 k;
+    if (!f) {
+        /* a function of C's not declared: it takes what it is given and returns an int, as in C89 */
+        f = (Fn *)xmalloc(sizeof(Fn));
+        memset(f, 0, sizeof *f);
+        f->name = n->kid[0]->sym;
+        f->ext = f->variadic = 1;
+        f->ret = t_i32;
+        f->state = 2;
+        f->next = fns;
+        fns = f;
+    }
+    n->fn = f;
+    if (n->n - 1 < f->nparams || (n->n - 1 > f->nparams && !f->variadic))
+        ml_error(n, "'%s' takes %lu argument%s, not %lu", intern_str(f->name), (unsigned long)f->nparams,
+                 f->nparams == 1 ? "" : "s", (unsigned long)(n->n - 1));
+    for (k = 1; k < n->n; k++) {
+        chk(c, n->kid[k]);
+        need_value(n->kid[k]);
+        if (k - 1 < f->nparams)
+            can_assign(n->kid[k], f->pty[k - 1], n->kid[k]->ty);
+    }
+    return set(n, fn_ret(f), 0);
+}
+
+static Ty *chk_list(Cx *c, Node *n)
+{
+    const char *h = head(n);
+    u32 k, na = n->n - 1;
+    if (!h)
+        ml_error(n, n->n ? "only a name can be called" : "() is nothing");
+    /* ---- forms ---- */
+    if (strcmp(h, "do") == 0) {
+        Ty *t = t_void;
+        int lit = 0;
+        for (k = 1; k < n->n; k++) {
+            t = chk(c, n->kid[k]);
+            lit = n->kid[k]->lit;
+        }
+        return set(n, t, lit);
+    }
+    if (strcmp(h, "?") == 0) {
+        /* (? c1 v1 c2 v2 ... [else]): a value only if there is an else and every arm has one */
+        Ty *t = 0;
+        int lit = 1;
+        if (na < 2)
+            ml_error(n, "? needs a condition and a value");
+        for (k = 1; k + 1 < n->n; k += 2) {
+            chk(c, n->kid[k]);
+            need_value(n->kid[k]);
+            chk(c, n->kid[k + 1]);
+        }
+        if (na % 2 == 0)
+            return set(n, t_void, 0);
+        chk(c, n->kid[na]);
+        for (k = 2; k <= na + 1; k += 2) {
+            Node *v = n->kid[k <= na ? k : na];
+            t = t ? ty_unify(t, lit, v->ty, v->lit) : v->ty;
+            lit = lit && v->lit;
+        }
+        return set(n, t, lit && t->k != K_VOID);
+    }
+    if (strcmp(h, "@") == 0) {
+        if (na < 1)
+            ml_error(n, "@ needs a condition");
+        c->loop++;
+        if (na >= 2 && n->kid[1]->k == N_SYM && head(n->kid[2]) && strcmp(head(n->kid[2]), "..") == 0 && n->kid[2]->n == 3) {
+            Node *r = n->kid[2], *i = n->kid[1];
+            Ty *t;
+            chk(c, r->kid[1]);
+            chk(c, r->kid[2]);
+            need_int(r->kid[1]);
+            need_int(r->kid[2]);
+            t = ty_unify(r->kid[1]->ty, r->kid[1]->lit, r->kid[2]->ty, r->kid[2]->lit);
+            if (r->kid[1]->lit && r->kid[2]->lit)
+                t = t_i64;
+            set(r, t, 0);
+            i->var = var_find(c->fn, i->sym);
+            if (!i->var)
+                i->var = var_new(&c->fn->vars, i->sym, t);
+            if (!ty_isint(i->var->ty))
+                ml_error(i, "'%s' is %s, not an integer", intern_str(i->sym), tyname(i->var->ty));
+            set(i, i->var->ty, 0);
+            for (k = 3; k < n->n; k++)
+                chk(c, n->kid[k]);
+        } else {
+            chk(c, n->kid[1]);
+            need_value(n->kid[1]);
+            for (k = 2; k < n->n; k++)
+                chk(c, n->kid[k]);
+        }
+        c->loop--;
+        return set(n, t_void, 0);
+    }
+    if (strcmp(h, "^") == 0 && na <= 1) {
+        Fn *f = c->fn;
+        if (na == 1) {
+            Ty *t = chk(c, n->kid[1]);
+            need_value(n->kid[1]);
+            if (!f->ret_said)
+                f->rets = f->rets ? ty_unify(f->rets, 0, n->kid[1]->lit ? declared_type(n->kid[1]) : t, 0) : declared_type(n->kid[1]);
+            else if (f->ret->k != K_VOID)
+                can_assign(n->kid[1], f->ret, t);
+        }
+        f->has_ret = 1;
+        return set(n, t_void, 0);
+    }
+    if (strcmp(h, "br") == 0 || strcmp(h, "co") == 0) {
+        if (!c->loop)
+            ml_error(n, "'%s' outside a loop", h);
+        return set(n, t_void, 0);
+    }
+    if (strcmp(h, "pr") == 0) {
+        for (k = 1; k < n->n; k++) {
+            chk(c, n->kid[k]);
+            need_value(n->kid[k]);
+        }
+        return set(n, t_void, 0);
+    }
+    if (strcmp(h, "sz") == 0 && na == 1) {
+        ml_type(n->kid[1]);
+        return set(n, t_i64, 1);
+    }
+    if (strcmp(h, "fn") == 0 || strcmp(h, "ext") == 0)
+        ml_error(n, "'%s' belongs at the top level", h);
+    if (strcmp(h, ".") == 0)
+        ml_error(n, "records are not there yet");
+    if (strcmp(h, "..") == 0)
+        ml_error(n, "a range belongs in a loop: @ i a..b");
+    /* ---- assignment and declarations ---- */
+    if (strcmp(h, "=") == 0 && na == 2) {
+        Node *l = n->kid[1], *r = n->kid[2];
+        if (l->k == N_SYM && !var_find(c->fn, l->sym)) {
+            if (is_keyword(l->sym))
+                ml_error(l, "'%s' is a keyword", intern_str(l->sym));
+            chk(c, r);
+            l->var = var_new(&c->fn->vars, l->sym, declared_type(r));
+            set(l, l->var->ty, 0);
+            return set(n, l->var->ty, 0);
+        }
+        if (head(l) && strcmp(head(l), ":") == 0 && l->kid[1]->k == N_SYM && (l->var || !var_find(c->fn, l->kid[1]->sym))) {
+            Ty *t = ml_type(l->kid[2]);
+            if (l->var) { /* (checked again) */
+                chk(c, r);
+                return set(n, t, 0);
+            }
+            if (t->k == K_VOID || t->k == K_ARR)
+                ml_error(l, "a variable of %s cannot be given a value", tyname(t));
+            l->kid[1]->var = l->var = var_new(&c->fn->vars, l->kid[1]->sym, t);
+            set(l->kid[1], t, 0);
+            set(l, t, 0);
+            chk(c, r);
+            can_assign(r, t, r->ty);
+            return set(n, t, 0);
+        }
+        chk(c, l);
+        if (l->k == N_SYM && l->var && l->var->ty->k == K_ARR)
+            ml_error(l, "an array cannot be assigned: copy it with memcpy");
+        if (!is_lvalue(l))
+            ml_error(l, "this cannot be assigned");
+        chk(c, r);
+        can_assign(r, l->ty, r->ty);
+        return set(n, l->ty, 0);
+    }
+    if (na == 2 && strlen(h) >= 2 && h[strlen(h) - 1] == '=' && strcmp(h, "==") && strcmp(h, "!=") && strcmp(h, "<=") &&
+        strcmp(h, ">=")) {
+        Node *l = n->kid[1], *r = n->kid[2];
+        chk(c, l);
+        if (!is_lvalue(l))
+            ml_error(l, "this cannot be assigned");
+        chk(c, r);
+        need_value(r);
+        if (l->ty->k == K_PTR && (h[0] == '+' || h[0] == '-') && ty_isint(r->ty))
+            return set(n, l->ty, 0);
+        if (!ty_isnum(l->ty) || !ty_isnum(r->ty))
+            ml_error(n, "'%s' needs numbers", h);
+        if ((strchr("%&|^<>", h[0])) && (!ty_isint(l->ty) || !ty_isint(r->ty)))
+            ml_error(n, "'%s' needs integers", h);
+        return set(n, l->ty, 0);
+    }
+    if (strcmp(h, ":") == 0 && na == 2) {
+        Ty *t = ml_type(n->kid[2]);
+        Node *e = n->kid[1];
+        if (n->var)
+            return set(n, t_void, 0); /* (checked again) */
+        if (e->k == N_SYM && !var_find(c->fn, e->sym)) { /* x:T declares x */
+            if (is_keyword(e->sym))
+                ml_error(e, "'%s' is a keyword", intern_str(e->sym));
+            if (t->k == K_VOID)
+                ml_error(n, "a variable of v");
+            e->var = n->var = var_new(&c->fn->vars, e->sym, t);
+            set(e, t, 0);
+            return set(n, t_void, 0);
+        }
+        chk(c, e);
+        need_value(e);
+        if (t->k == K_ARR || (t->k == K_FLT && e->ty->k == K_PTR) || (t->k == K_PTR && e->ty->k == K_FLT))
+            ml_error(n, "%s cannot be made %s", tyname(e->ty), tyname(t));
+        return set(n, t, 0);
+    }
+    /* ---- operators ---- */
+    if (na == 1 && (strcmp(h, "-") == 0 || strcmp(h, "~") == 0)) {
+        chk(c, n->kid[1]);
+        if (h[0] == '~')
+            need_int(n->kid[1]);
+        else if (!ty_isnum(n->kid[1]->ty))
+            ml_error(n, "'-' needs a number");
+        return set(n, n->kid[1]->ty, n->kid[1]->lit);
+    }
+    if (na == 1 && strcmp(h, "!") == 0) {
+        chk(c, n->kid[1]);
+        need_value(n->kid[1]);
+        return set(n, t_i32, 0);
+    }
+    if (na == 1 && strcmp(h, "*") == 0) {
+        Ty *t = chk(c, n->kid[1]);
+        if (t->k != K_PTR || t->b->k == K_VOID)
+            ml_error(n, "'*' of %s", tyname(t));
+        return set(n, t->b->k == K_ARR ? ty_ptr(t->b->b) : t->b, 0);
+    }
+    if (na == 1 && strcmp(h, "&") == 0) {
+        Node *e = n->kid[1];
+        chk(c, e);
+        if (e->k == N_SYM && e->var && e->var->ty->k == K_ARR)
+            return set(n, e->ty, 0);
+        if (!is_lvalue(e))
+            ml_error(n, "'&' of something that is not a variable or a place in memory");
+        return set(n, ty_ptr(e->ty), 0);
+    }
+    if (strcmp(h, "[]") == 0 && na == 2) {
+        Ty *t = chk(c, n->kid[1]);
+        chk(c, n->kid[2]);
+        need_int(n->kid[2]);
+        if (t->k != K_PTR || t->b->k == K_VOID)
+            ml_error(n, "indexing %s", tyname(t));
+        return set(n, t->b->k == K_ARR ? ty_ptr(t->b->b) : t->b, 0);
+    }
+    if (na >= 2 && (strcmp(h, "+") == 0 || strcmp(h, "-") == 0 || strcmp(h, "*") == 0 || strcmp(h, "/") == 0 ||
+                    strcmp(h, "%") == 0 || strcmp(h, "&") == 0 || strcmp(h, "|") == 0 || strcmp(h, "^") == 0 ||
+                    strcmp(h, "<<") == 0 || strcmp(h, ">>") == 0)) {
+        Ty *t;
+        int lit;
+        if (na > 2 && (strcmp(h, "-") == 0 || strcmp(h, "/") == 0 || strcmp(h, "%") == 0 || h[0] == '<' || h[0] == '>'))
+            ml_error(n, "'%s' takes two operands", h);
+        chk(c, n->kid[1]);
+        need_value(n->kid[1]);
+        t = n->kid[1]->ty;
+        lit = n->kid[1]->lit;
+        for (k = 2; k < n->n; k++) {
+            Node *b = n->kid[k];
+            chk(c, b);
+            need_value(b);
+            if ((h[0] == '+' || h[0] == '-') && (t->k == K_PTR || t->k == K_ARR) && ty_isint(b->ty)) {
+                t = t->k == K_ARR ? ty_ptr(t->b) : t;
+                lit = 0;
+                continue;
+            }
+            if (h[0] == '+' && (b->ty->k == K_PTR || b->ty->k == K_ARR) && ty_isint(t)) {
+                t = b->ty->k == K_ARR ? ty_ptr(b->ty->b) : b->ty;
+                lit = 0;
+                continue;
+            }
+            if (h[0] == '-' && (t->k == K_PTR || t->k == K_ARR) && (b->ty->k == K_PTR || b->ty->k == K_ARR)) {
+                t = t_i64;
+                lit = 0;
+                continue;
+            }
+            if (!ty_isnum(t) || !ty_isnum(b->ty))
+                ml_error(n, "'%s' of %s and %s", h, tyname(t), tyname(b->ty));
+            if (strchr("%&|^<>", h[0]) && (!ty_isint(t) || !ty_isint(b->ty)))
+                ml_error(n, "'%s' needs integers", h);
+            if (h[0] == '<' || h[0] == '>') /* a shift has its left operand's type */
+                lit = lit && b->lit;
+            else {
+                t = ty_unify(t, lit, b->ty, b->lit);
+                lit = lit && b->lit;
+            }
+        }
+        return set(n, t, lit);
+    }
+    if (na == 2 && (strcmp(h, "==") == 0 || strcmp(h, "!=") == 0 || strcmp(h, "<") == 0 || strcmp(h, "<=") == 0 ||
+                    strcmp(h, ">") == 0 || strcmp(h, ">=") == 0)) {
+        Ty *a = chk(c, n->kid[1]), *b = chk(c, n->kid[2]);
+        need_value(n->kid[1]);
+        need_value(n->kid[2]);
+        if (ty_unify(a, n->kid[1]->lit, b, n->kid[2]->lit)->k == K_VOID)
+            ml_error(n, "%s and %s cannot be compared", tyname(a), tyname(b));
+        return set(n, t_i32, 0);
+    }
+    if (na >= 2 && (strcmp(h, "&&") == 0 || strcmp(h, "||") == 0)) {
+        for (k = 1; k < n->n; k++) {
+            chk(c, n->kid[k]);
+            need_value(n->kid[k]);
+        }
+        return set(n, t_i32, 0);
+    }
+    if (n->kid[0]->op || strchr("+-*/%&|^<>=!~.:", h[0]))
+        ml_error(n, "'%s' does not take %lu operand%s", h, (unsigned long)na, na == 1 ? "" : "s");
+    {
+        Var *v = var_find(c->fn, n->kid[0]->sym);
+        if (v)
+            ml_error(n, "'%s' is a variable, not a function", h);
+    }
+    return chk_call(c, n);
+}
+
+static Ty *chk(Cx *c, Node *n)
+{
+    switch (n->k) {
+    case N_INT:
+        return set(n, t_i64, 1);
+    case N_FLT:
+        return set(n, t_f64, 1);
+    case N_STR:
+        return set(n, ty_ptr(t_u8), 0);
+    case N_SYM: {
+        const char *s = intern_str(n->sym);
+        Fn *f0 = var_find(c->fn, n->sym) ? 0 : fn_find(n->sym);
+        /* a bare br, co, ^, pr, or name of a function of no parameters, is a call of it: hi is hi() */
+        if (strcmp(s, "br") == 0 || strcmp(s, "co") == 0 || strcmp(s, "^") == 0 || strcmp(s, "pr") == 0 ||
+            (f0 && f0->nparams == 0)) {
+            Node *l = node_list(n->line, n->col);
+            Ty *t;
+            node_add(l, node_sym(s, n->line, n->col));
+            t = chk_list(c, l);
+            *n = *l; /* the bare word is the form of it */
+            return t;
+        }
+        n->var = var_find(c->fn, n->sym);
+        if (!n->var) {
+            if (fn_find(n->sym))
+                ml_error(n, "'%s' is a function: functions are not values yet", s);
+            ml_error(n, "'%s' is not defined", s);
+        }
+        return set(n, n->var->ty->k == K_ARR ? ty_ptr(n->var->ty->b) : n->var->ty, 0);
+    }
+    default:
+        return chk_list(c, n);
+    }
+}
+
+/* ---- functions ---- */
+
+static void check_fn(Fn *f)
+{
+    Cx c;
+    Node *d = f->def;
+    u32 k;
+    Ty *last = t_void;
+    Node *lastn = 0;
+    memset(&c, 0, sizeof c);
+    c.fn = f;
+    f->state = 1;
+    for (k = 3; k < d->n; k++) {
+        last = chk(&c, d->kid[k]);
+        lastn = d->kid[k];
+    }
+    if (!f->ret_said) {
+        Ty *t = f->rets;
+        int is_main = strcmp(intern_str(f->name), "main") == 0;
+        if (lastn && last->k != K_VOID && !is_main) {
+            Ty *lt = lastn->lit ? declared_type(lastn) : last;
+            t = t ? ty_unify(t, 0, lt, 0) : lt;
+            if (t->k == K_VOID)
+                ml_error(lastn, "'%s' returns values of different types", intern_str(f->name));
+        }
+        f->ret = is_main ? t_i32 : t ? t : t_void;
+    }
+    f->state = 2;
+}
+
+static Ty *fn_ret(Fn *f)
+{
+    if (f->ret)
+        return f->ret;
+    if (f->state == 1) {
+        f->guessed = 1; /* recursion while what it returns is worked out: i64 for now, checked again below */
+        return t_i64;
+    }
+    check_fn(f);
+    return f->ret;
+}
+
+/* name or name:T */
+static u32 decl_name(Node *n, Ty **t, Ty *dflt)
+{
+    if (n->k == N_SYM) {
+        *t = dflt;
+        return n->sym;
+    }
+    if (head(n) && strcmp(head(n), ":") == 0 && n->kid[1]->k == N_SYM) {
+        *t = ml_type(n->kid[2]);
+        return n->kid[1]->sym;
+    }
+    ml_error(n, "a name or name:type expected");
+    return 0;
+}
+
+static Fn *fn_add(u32 name, Node *at)
+{
+    Fn *f = fn_find(name), **pp;
+    if (f && !f->ext)
+        ml_error(at, "'%s' is defined twice", intern_str(name));
+    if (f) { /* a declaration of the program's replaces the prelude's */
+        for (pp = &fns; *pp != f; pp = &(*pp)->next)
+            ;
+        *pp = f->next;
+    }
+    f = (Fn *)xmalloc(sizeof(Fn));
+    memset(f, 0, sizeof *f);
+    f->name = name;
+    for (pp = &fns; *pp; pp = &(*pp)->next)
+        ;
+    *pp = f;
+    return f;
+}
+
+static void declare_params(Fn *f, Node *list, u32 from, int is_ext)
+{
+    u32 k;
+    f->pname = (u32 *)xmalloc((list->n + 1) * sizeof(u32));
+    f->pty = (Ty **)xmalloc((list->n + 1) * sizeof(Ty *));
+    for (k = from; k < list->n; k++) {
+        Ty *t;
+        u32 nm;
+        if (is_sym(list->kid[k], "...")) {
+            if (k + 1 != list->n)
+                ml_error(list->kid[k], "'...' comes last");
+            f->variadic = 1;
+            break;
+        }
+        nm = decl_name(list->kid[k], &t, t_i64);
+        if (t->k == K_VOID || t->k == K_ARR)
+            ml_error(list->kid[k], "a parameter of %s", tyname(t));
+        f->pname[f->nparams] = nm;
+        f->pty[f->nparams++] = t;
+        if (!is_ext) {
+            Var *v = var_find(f, nm);
+            if (v && !v->global)
+                ml_error(list->kid[k], "'%s' is a parameter twice", intern_str(nm));
+            v = var_new(&f->vars, nm, t);
+            v->param = 1;
+        }
+    }
+}
+
+static void const_init(Node *n)
+{
+    Cx c;
+    memset(&c, 0, sizeof c);
+    chk(&c, n);
+}
+
+void check_program(Node *top)
+{
+    u32 k;
+    Fn *f;
+    /* the names first: functions and globals may be used before they are defined */
+    for (k = 0; k < top->n; k++) {
+        Node *n = top->kid[k];
+        const char *h = head(n);
+        if (h && strcmp(h, "fn") == 0) {
+            Ty *rt;
+            u32 name;
+            if (n->n < 3 || n->kid[2]->k != N_LIST)
+                ml_error(n, "(fn name (params) body...)");
+            name = decl_name(n->kid[1], &rt, 0);
+            if (is_keyword(name))
+                ml_error(n->kid[1], "'%s' is a keyword", intern_str(name));
+            f = fn_add(name, n);
+            f->def = n;
+            f->ret = rt;
+            f->ret_said = rt != 0;
+            declare_params(f, n->kid[2], 0, 0);
+            if (f->variadic)
+                ml_error(n, "functions of microlang do not take '...' yet");
+        } else if (h && strcmp(h, "ext") == 0) {
+            Ty *rt;
+            u32 name;
+            if (n->n < 2)
+                ml_error(n, "ext name:T params...");
+            name = decl_name(n->kid[1], &rt, t_i32);
+            f = fn_add(name, n);
+            f->ext = 1;
+            f->ret = rt;
+            f->ret_said = 1;
+            f->state = 2;
+            f->def = n;
+            declare_params(f, n, 2, 1);
+        } else if (h && strcmp(h, "=") == 0 && n->n == 3) {
+            Ty *t;
+            u32 name = decl_name(n->kid[1], &t, 0);
+            Var *v;
+            const_init(n->kid[2]);
+            if (!t)
+                t = declared_type(n->kid[2]);
+            if (var_find(0, name))
+                ml_error(n, "'%s' is defined twice", intern_str(name));
+            v = var_new(&globals, name, t);
+            v->global = 1;
+            n->var = v;
+            can_assign(n->kid[2], t, n->kid[2]->ty);
+            if (n->kid[1]->k == N_SYM)
+                n->kid[1]->var = v;
+        } else if (h && strcmp(h, ":") == 0 && n->n == 3 && n->kid[1]->k == N_SYM) {
+            Ty *t = ml_type(n->kid[2]);
+            Var *v;
+            if (t->k == K_VOID)
+                ml_error(n, "a variable of v");
+            if (var_find(0, n->kid[1]->sym))
+                ml_error(n, "'%s' is defined twice", intern_str(n->kid[1]->sym));
+            v = var_new(&globals, n->kid[1]->sym, t);
+            v->global = 1;
+            n->var = v;
+        } else
+            ml_error(n, "the top level holds functions (name params = body), globals (name = constant, name:T) and ext");
+    }
+    for (f = fns; f; f = f->next)
+        if (!f->ext && f->state == 0)
+            check_fn(f);
+    /* a guess that was wrong: everything again, now that what each function returns is known */
+    for (k = 0; k < 4; k++) {
+        int wrong = 0;
+        for (f = fns; f; f = f->next)
+            wrong |= f->guessed && f->ret != t_i64;
+        if (!wrong)
+            break;
+        for (f = fns; f; f = f->next)
+            if (!f->ext) {
+                f->guessed = 0;
+                f->state = 0;
+                f->rets = 0;
+                f->has_ret = 0;
+            }
+        for (f = fns; f; f = f->next)
+            if (!f->ext && f->state == 0)
+                check_fn(f);
+    }
+}
