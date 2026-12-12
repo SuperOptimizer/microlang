@@ -126,6 +126,7 @@ sets std's `eof`.
 | `pr a b ...` | print, space-separated, newline; a format from the types (`%s` for `*u8`) |
 | `fm a b ...` | what `pr` would print (no newline), as a new `[]u8` (open_memstream) |
 | `mk T n` | a new `[]T` of n, cleared (calloc) |
+| `as T "tmpl" e...` | inline assembly (x86-64 AT&T; PTX in a kernel): result `%0` (T `v`: none), operands `%1`...; `e:rax`, `T:rax` pin a register, `"~rcx"` clobbers: `as(i:rax "syscall" 1:rax 1:rdi s:rsi n:rdx "~rcx" "~r11")` |
 | `[a b c]` | an array of them, `(ar a b c)` (`@ d [1 -1 w -w]`, `[[1 0] [0 1]]`); it becomes a slice where one is wanted, and `a = b` copies an array |
 | `sz(T)`, `sz(e)` | size in bytes, of a type or of an expression's type (e not evaluated) |
 | `do a b ...` | sequence; its value is the last |

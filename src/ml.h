@@ -35,6 +35,7 @@ Ty *ty_arr(Ty *b, u32 n);
 Ty *ty_fn(Ty *ret, Ty **params, u32 n);
 Ty *ty_slice(Ty *b);
 Ty *ty_map(Ty *k, Ty *v);
+int ml_asm_reg(const char *s);
 Ty *ty_lam(struct Fn *tf);
 Ty *node_aty(struct Node *n); /* a node's type, an array's own where the checker gave its first element's address */
 u64 ty_size(Ty *t);

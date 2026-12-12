@@ -100,6 +100,32 @@ Ty *ty_slice(Ty *b)
     return t;
 }
 
+/* x86-64: the number of the register named s (rax eax ax al ... r8-r15, xmm0-15: 32 and up), or -1 */
+int ml_asm_reg(const char *s)
+{
+    static const char *const names[4][8] = {{"rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi"},
+                                            {"eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi"},
+                                            {"ax", "cx", "dx", "bx", "sp", "bp", "si", "di"},
+                                            {"al", "cl", "dl", "bl", "spl", "bpl", "sil", "dil"}};
+    int k, j, n;
+    for (k = 0; k < 4; k++)
+        for (j = 0; j < 8; j++)
+            if (strcmp(s, names[k][j]) == 0)
+                return j;
+    if (s[0] == 'r' && s[1] >= '0' && s[1] <= '9') {
+        n = s[1] - '0';
+        k = 2;
+        if (s[2] >= '0' && s[2] <= '9')
+            n = n * 10 + (s[k++] - '0');
+        if (s[k] == 'd' || s[k] == 'w' || s[k] == 'b')
+            k++;
+        return !s[k] && n >= 8 && n <= 15 ? n : -1;
+    }
+    if (strncmp(s, "xmm", 3) == 0 && s[3] >= '0' && s[3] <= '9' && (!s[4] || (s[4] >= '0' && s[4] <= '9' && !s[5])))
+        return 32 + atoi(s + 3) <= 47 ? 32 + atoi(s + 3) : -1;
+    return -1;
+}
+
 /* a record made here, its fields laid out as rec lays them */
 static Ty *rec_of(const char *name, const char **fn, Ty **ft, u32 nf)
 {
@@ -452,7 +478,7 @@ static Var *var_new(Var **list, u32 name, Ty *t)
 }
 
 static const char *const keywords[] = {"fn", "ext", "do", "?", "@", "^", "br", "co", "pr", "sz", "rec", "mac", "gpu", "go", "sync",
-                                       "xadd", "gm", "sh", "fm", "mk", "gl", "hs", "ar", 0};
+                                       "xadd", "gm", "sh", "fm", "mk", "gl", "hs", "ar", "as", 0};
 
 /* in a kernel: threadIdx, blockIdx, blockDim, gridDim (x y z each), and i = blockIdx * blockDim + threadIdx */
 static const char *const specials[] = {"tx", "ty", "tz", "bx", "by", "bz", "dx", "dy", "dz", "gx", "gy", "gz", "ix", "iy", "iz", 0};
@@ -942,6 +968,36 @@ static Ty *chk_list(Cx *c, Node *n)
         if (!c->loop)
             ml_error(n, "'%s' outside a loop", h);
         return set(n, t_void, 0);
+    }
+    if (strcmp(h, "as") == 0) {
+        /* as T "template" operands...: inline assembly of the host (x86-64, AT&T, GNU's template: %0 is the result
+           when T is not v, the operands %1 ...; %% a %); e:rax puts an operand in a register, T:rax the result;
+           "~rcx" (after the template) says it changes rcx. Always kept, as asm volatile is. */
+        Node *tn = n->kid[1];
+        Ty *rt;
+        if (na < 2 || n->kid[2]->k != N_STR)
+            ml_error(n, "as T \"template\" operands...");
+        if (head(tn) && strcmp(head(tn), ":") == 0 && tn->n == 3 && tn->kid[2]->k == N_SYM && ml_asm_reg(intern_str(tn->kid[2]->sym)) >= 0)
+            tn = tn->kid[1];
+        rt = ml_type(tn);
+        if (rt->k != K_VOID && !ty_isint(rt) && rt->k != K_PTR)
+            ml_error(n->kid[1], "as gives an integer or a pointer, not %s", tyname(rt));
+        for (k = 3; k < n->n; k++) {
+            Node *a = n->kid[k];
+            Ty *t;
+            if (a->k == N_STR && a->s[0] == '~') {
+                if (ml_asm_reg(a->s + 1) < 0 && strcmp(a->s, "~memory") && strcmp(a->s, "~cc"))
+                    ml_error(a, "'%s' is not a register", a->s + 1);
+                continue;
+            }
+            if (head(a) && strcmp(head(a), ":") == 0 && a->n == 3 && a->kid[2]->k == N_SYM && ml_asm_reg(intern_str(a->kid[2]->sym)) >= 0)
+                a = a->kid[1];
+            t = chk(c, a);
+            need_value(a);
+            if (!ty_isint(t) && t->k != K_PTR && t->k != K_ARR)
+                ml_error(a, "an operand of as is an integer or a pointer, not %s", tyname(t));
+        }
+        return set(n, rt, 0);
     }
     if (strcmp(h, "ar") == 0) {
         /* [a b c]: an array of their type (numbers meet as arithmetic's do; literals alone are i64 or f64) */

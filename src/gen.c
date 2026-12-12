@@ -178,6 +178,7 @@ static u32 csym(const char *name);
 static u32 gen_barrier(void);
 static void gen_launch(Node *n);
 static u32 gen_xadd(Node *n);
+static u32 gen_asm(Node *n);
 static u32 gen_gm(Node *n);
 
 /* the address of an assignable place; its type */
@@ -834,6 +835,8 @@ static u32 gen_list(Node *n)
         return gen_xadd(n);
     if (is(h, "gm") && (na == 1 || na == 2))
         return gen_gm(n);
+    if (is(h, "as"))
+        return gen_asm(n);
     if (is(h, "ar")) { /* [a b c]: a slot of the array, filled */
         Ty *at = n->ty, *et = at->b;
         u32 s = new_slot(at), base = ir_slot_addr(F, s, 0);
@@ -984,6 +987,61 @@ static u32 asm_new(const char *tmpl, const AsmOp *ops, u32 nops)
     st->nops = nops;
     st->dev = 1;
     return nasm++;
+}
+
+/* as T "template" operands...: the host's inline assembly (check.c says what it takes) */
+static u32 gen_asm(Node *n)
+{
+    AsmOp ops[64];
+    u32 args[64], nops = 0, nargs = 0, k, idx, call, out;
+    Ty *rt = n->ty;
+    Node *tn = n->kid[1];
+    u64 clob = 0;
+    if (n->n > 64 + 3)
+        ml_error(n, "too many operands");
+    memset(ops, 0, sizeof ops);
+    for (k = 0; k < 64; k++)
+        ops[k].reg = ops[k].tied = -1;
+    if (rt->k != K_VOID) {
+        ops[0].kind = 'r';
+        ops[0].out = 1;
+        ops[0].ty = (u8)ity(rt);
+        ops[0].cls = (u8)(dev_gen ? (ty_size(rt) == 8 ? 'l' : 'r') : ty_size(rt)); /* (PTX: the constraint's letter) */
+        if (head(tn) && is(head(tn), ":") && tn->n == 3 && tn->kid[2]->k == N_SYM)
+            ops[0].reg = (signed char)ml_asm_reg(intern_str(tn->kid[2]->sym));
+        nops = 1;
+    }
+    for (k = 3; k < n->n; k++) {
+        Node *a = n->kid[k];
+        int reg = -1;
+        Ty *t;
+        if (a->k == N_STR && a->s[0] == '~') {
+            int r = ml_asm_reg(a->s + 1);
+            if (r >= 0)
+                clob |= (u64)1 << r;
+            continue;
+        }
+        if (head(a) && is(head(a), ":") && a->n == 3 && a->kid[2]->k == N_SYM && ml_asm_reg(intern_str(a->kid[2]->sym)) >= 0) {
+            reg = ml_asm_reg(intern_str(a->kid[2]->sym));
+            a = a->kid[1];
+        }
+        t = a->lit ? t_i64 : decay(node_aty(a));
+        args[nargs++] = conv(gen(a), a->ty, t);
+        ops[nops].kind = 'r';
+        ops[nops].ty = (u8)ity(t);
+        ops[nops].cls = (u8)(dev_gen ? (ty_size(t) == 8 ? 'l' : 'r') : ty_size(t));
+        ops[nops].reg = (signed char)reg;
+        nops++;
+    }
+    idx = asm_new(n->kid[2]->s, ops, nops);
+    asm_stmts[idx].dev = (u8)dev_gen;
+    asm_stmts[idx].clobbers = clob;
+    call = ir_call(F, IT_VOID, ir_const(F, IT_I64, idx), args, nargs, nargs, IF_ASM);
+    if (rt->k == K_VOID)
+        return 0;
+    out = ir_raw(F, OP_ASMOUT, ity(rt), call, 0);
+    ir_append(F, F->cur, out);
+    return out;
 }
 
 /* bar.sync 0 */

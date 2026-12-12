@@ -26,3 +26,5 @@ abstraction, with Python-like surface syntax over s-expressions.
   prelude (main.c). `has`, `dl`, `top` are in lib/std.ml.
 - -g: gen.c node_loc gives each node mcc's location (src_load's base + the byte's offset; gen() sets ir_loc),
   dw_type gives each variable a C type of mcc's (type_init is called for it in main.c); run.sh checks with gdb.
+- `as T "tmpl" ops...` (inline asm): gen.c gen_asm makes an AsmStmt (asm_new; dev for kernels, PTX letters as cls)
+  and an IF_ASM call; main.c brackets generation with gas_begin/gas_end (mcc's assembler takes the host's text).

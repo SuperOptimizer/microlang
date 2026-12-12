@@ -386,9 +386,11 @@ int main(int argc, char **argv)
         type_init(&types);
         dwarf_reset(in);
     }
+    gas_begin(o); /* (as: inline assembly, assembled where it stands) */
     gpu = gen_program(all, o, dump_ir);
     if (dump_ir)
         return 0;
+    gas_end();
     if (opt_debug)
         dwarf_finish(o);
     memset(&b, 0, sizeof b);
