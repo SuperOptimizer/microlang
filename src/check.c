@@ -211,7 +211,10 @@ Ty *ty_lam(Fn *tf)
     t->size = 8;
     t->align = 8;
     t->done = 1;
-    sprintf(nm, "lam%lu_%lu", (unsigned long)tf->def->line, (unsigned long)tf->def->col);
+    if (strncmp(intern_str(tf->name), "__ml_fn_", 8) == 0) /* lam215_29, lam215_29_1 ...: its function's name (each copy's own) */
+        sprintf(nm, "lam%.40s", intern_str(tf->name) + 8);
+    else
+        sprintf(nm, "lam%lu_%lu", (unsigned long)tf->def->line, (unsigned long)tf->def->col);
     t->name = intern_cstr(nm);
     return t;
 }

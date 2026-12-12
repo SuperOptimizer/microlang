@@ -209,6 +209,13 @@ fl s f =
   r.p = 0
   @ x s: ? f(x): push &r x
   r
+# dot a b: the sum of a*b; tp m: m's columns as rows (m a slice of rows of one length); mm a b: the product of
+# matrices (a's rows by b's columns)
+dot a b = sum(a*b)
+tp m = tab (? m.n m[0].n 0) \j: tab(m.n \i: m[i][j])
+mm a b =
+  t = tp(b)
+  tab a.n \i: tab(t.n \j: dot(a[i] t[j]))
 # maps [K]V: d[k] is k's value, made (zero) when k is not there; @ e d: each entry (a copy), e.k and e.v; d.n of them.
 # has d k: is k there (not making it); dl &d k: take k out (1 if it was there); ks d: its keys, a new slice; top d: the entry of greatest v
 # (h 0 when d is empty)

@@ -241,7 +241,8 @@ compiled for the device too.
 **The library.** std (`lib/std.ml`, or `ML_LIB`) is used by every program, as if it began with `use std` (only what
 is called is compiled; a program's own definitions of its names are the program's): `each s f`, `map s f` (in place), `fold s acc f`, `sum`,
 `mn`, `mx`, `cnt s f`, `any s f`, `all s f`, `find s v` (an index or -1), `fill s v`, `iota`, `rev`, `sort`, `sb s f` (stable, by a key: `sb s \x: -x.v`), `tab n f` (a new slice of f(0) .. f(n-1)),
-`mp s f` (a new slice of f(x) for each x), `fl s f` (a new slice of the x for which f(x)), and the
+`mp s f` (a new slice of f(x) for each x), `fl s f` (a new slice of the x for which f(x)), `dot a b`, and of
+matrices (slices of rows) `tp m` (transposed) and `mm a b` (the product), and the
 macro `sw a b`. They take slices; an array given to an untyped parameter is a slice of all of it. `push &s v` and
 `pop(&s)` grow and shrink a slice (start with `s:[]T`, or push to a new name: `@ w ws: push &ls w.n` makes `ls` a
 `[]i`; it is realloc'd at powers of two). `rdi`, `rdf` read a
