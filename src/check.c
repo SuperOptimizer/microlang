@@ -411,6 +411,16 @@ static int is_lvalue(Node *n)
     return h && ((strcmp(h, "*") == 0 && n->n == 2) || strcmp(h, "[]") == 0);
 }
 
+/* a list that cannot be a call or a form: its head is a number, a variable or a list; (gx gy) in go's shape */
+static int is_dims(Cx *c, Node *d)
+{
+    Node *h;
+    if (d->k != N_LIST || !d->n)
+        return 0;
+    h = d->kid[0];
+    return h->k == N_INT || h->k == N_LIST || (h->k == N_SYM && !h->op && var_find(c->fn, h->sym) && !fn_find(h->sym));
+}
+
 /* (@ x s body...) is a loop over the elements of s when x is a name that is not a function's and s is plainly an
    array or a slice: a variable of one, a[lo..hi] or a[], or anything when x is not yet a variable (a while loop
    on an unknown name could not be right) */
@@ -634,6 +644,20 @@ static Ty *chk_list(Cx *c, Node *n)
         if (na - 3 != f->nparams)
             ml_error(n, "'%s' takes %lu arguments, not %lu", intern_str(f->name), (unsigned long)f->nparams, (unsigned long)(na - 3));
         for (k = 2; k < n->n; k++) {
+            if (k < 4 && is_dims(c, n->kid[k])) {
+                /* (x y) or (x y z): a launch shape of two or three dimensions */
+                Node *d = n->kid[k];
+                u32 j;
+                if (d->n < 2 || d->n > 3)
+                    ml_error(d, "a launch shape is a number, (x y) or (x y z)");
+                for (j = 0; j < d->n; j++) {
+                    chk(c, d->kid[j]);
+                    need_int(d->kid[j]);
+                }
+                d->op = 3; /* (gen: a shape, not a call) */
+                set(d, t_void, 0);
+                continue;
+            }
             chk(c, n->kid[k]);
             if (k < 4)
                 need_int(n->kid[k]);
@@ -647,10 +671,13 @@ static Ty *chk_list(Cx *c, Node *n)
         Ty *t = chk(c, n->kid[1]);
         if (t->k == K_ARR)
             t = ty_ptr(t->b);
-        if (t->k != K_PTR || !ty_isint(t->b) || t->b->sz < 4)
-            ml_error(n, "xadd p v: p points to a 32- or 64-bit integer, not %s", tyname(t));
+        if (t->k != K_PTR || !ty_isnum(t->b) || t->b->sz < 4)
+            ml_error(n, "xadd p v: p points to a 32- or 64-bit number, not %s", tyname(t));
         chk(c, n->kid[2]);
-        need_int(n->kid[2]);
+        if (t->b->k == K_FLT)
+            need_value(n->kid[2]);
+        else
+            need_int(n->kid[2]);
         return set(n, t->b, 0);
     }
     if (strcmp(h, "sh") == 0 && na == 1 && head(n->kid[1]) && strcmp(head(n->kid[1]), ":") == 0 && n->kid[1]->n == 3 &&

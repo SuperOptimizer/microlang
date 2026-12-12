@@ -843,12 +843,15 @@ static u32 gen_barrier(void)
     return ir_call(F, IT_VOID, ir_const(F, IT_I64, idx), 0, 0, 0, IF_ASM);
 }
 
-/* atom.add.uN old, [p], v: what CUDA's atomicAdd is */
-static u32 dev_atom_add(u32 p, u32 v, int wide)
+/* atom.add.T old, [p], v: what CUDA's atomicAdd is; kind 0 u32, 1 u64, 2 f32, 3 f64 */
+static u32 dev_atom_add(u32 p, u32 v, int kind)
 {
-    static u32 idx[2] = {0xffffffffU, 0xffffffffU};
+    static u32 idx[4] = {0xffffffffU, 0xffffffffU, 0xffffffffU, 0xffffffffU};
+    static const char *const tmpl[4] = {"atom.add.u32 %0, [%1], %2;", "atom.add.u64 %0, [%1], %2;",
+                                        "atom.add.f32 %0, [%1], %2;", "atom.add.f64 %0, [%1], %2;"};
+    static const u8 ity_[4] = {IT_I32, IT_I64, IT_F32, IT_F64}, cls[4] = {'r', 'l', 'f', 'd'};
     u32 a[2], call, out;
-    if (idx[wide] == 0xffffffffU) {
+    if (idx[kind] == 0xffffffffU) {
         AsmOp ops[3];
         int k;
         memset(ops, 0, sizeof ops);
@@ -856,16 +859,16 @@ static u32 dev_atom_add(u32 p, u32 v, int wide)
             ops[k].kind = 'r';
             ops[k].reg = -1;
             ops[k].tied = -1;
-            ops[k].ty = (u8)(k == 1 || wide ? IT_I64 : IT_I32);
-            ops[k].cls = (u8)(k == 1 || wide ? 'l' : 'r');
+            ops[k].ty = k == 1 ? IT_I64 : ity_[kind];
+            ops[k].cls = k == 1 ? 'l' : cls[kind];
         }
         ops[0].out = 1;
-        idx[wide] = asm_new(wide ? "atom.add.u64 %0, [%1], %2;" : "atom.add.u32 %0, [%1], %2;", ops, 3);
+        idx[kind] = asm_new(tmpl[kind], ops, 3);
     }
     a[0] = p;
     a[1] = v;
-    call = ir_call(F, IT_VOID, ir_const(F, IT_I64, idx[wide]), a, 2, 2, IF_ASM);
-    out = ir_raw(F, OP_ASMOUT, wide ? IT_I64 : IT_I32, call, 0);
+    call = ir_call(F, IT_VOID, ir_const(F, IT_I64, idx[kind]), a, 2, 2, IF_ASM);
+    out = ir_raw(F, OP_ASMOUT, ity_[kind], call, 0);
     ir_append(F, F->cur, out);
     return out;
 }
@@ -873,10 +876,12 @@ static u32 dev_atom_add(u32 p, u32 v, int wide)
 /* a dim3 of n, 1, 1 */
 static u32 dim3(Node *n)
 {
-    u32 a = ir_slot_addr(F, ir_new_slot(F, 12, 4), 0);
-    store(a, t_u32, conv(gen(n), n->ty, t_u32));
-    store(ir_ins(F, OP_ADD, IT_I64, a, ir_const(F, IT_I64, 4)), t_u32, ir_const(F, IT_I32, 1));
-    store(ir_ins(F, OP_ADD, IT_I64, a, ir_const(F, IT_I64, 8)), t_u32, ir_const(F, IT_I32, 1));
+    u32 a = ir_slot_addr(F, ir_new_slot(F, 12, 4), 0), k;
+    for (k = 0; k < 3; k++) {
+        Node *e = n->op == 3 ? (k < n->n ? n->kid[k] : 0) : (k ? 0 : n); /* (x y z), or one number */
+        store(k ? ir_ins(F, OP_ADD, IT_I64, a, ir_const(F, IT_I64, 4 * k)) : a, t_u32,
+              e ? conv(gen(e), e->ty, t_u32) : ir_const(F, IT_I32, 1));
+    }
     return a;
 }
 
@@ -914,7 +919,12 @@ static u32 gen_xadd(Node *n)
     a[0] = gen(n->kid[1]);
     a[1] = conv(gen(n->kid[2]), n->kid[2]->ty, t);
     if (dev_gen)
-        return dev_atom_add(a[0], a[1], lg == 3);
+        return dev_atom_add(a[0], a[1], (t->k == K_FLT ? 2 : 0) + (lg == 3));
+    if (t->k == K_FLT) { /* (the host's code runs on one thread) */
+        u32 old = load(a[0], t);
+        store(a[0], t, arith("+", old, a[1], t));
+        return old;
+    }
     return ir_call(F, lg == 3 ? IT_I64 : IT_I32, ir_const(F, IT_I64, (u64)ATOM_ADD | lg << 8), a, 2, 2, IF_ATOMIC);
 }
 

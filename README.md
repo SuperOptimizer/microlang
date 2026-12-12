@@ -157,11 +157,12 @@ or its parenthesised group.
     qsort v 5 4 \p:*u8 q:*u8: (*p:*f32 > *q:*f32):i32 - (*p:*f32 < *q:*f32):i32
 
 **GPU.** `gpu name params = body` is a kernel: it is compiled to PTX by mcc's back end and embedded in the
-program. `go k grid block args...` launches `grid` blocks of `block` threads. In a kernel, `tx ty tz`, `bx by bz`,
+program. `go k grid block args...` launches `grid` blocks of `block` threads; either may be a shape, `(x y)` or
+`(x y z)` (`go mm (g g) (16 16) a b c n`). In a kernel, `tx ty tz`, `bx by bz`,
 `dx dy dz` and `gx gy gz` are CUDA's threadIdx, blockIdx, blockDim and gridDim, and `ix iy iz` the thread's
 place in the whole grid (`bx*dx+tx`). `sh s:[256]f32` is memory shared by the block, `sync` waits for the
-block's threads (on the host: for the device), `xadd p v` adds atomically and gives what was there (host or
-device). `gm n` is n bytes, cleared, that host and device share. Ordinary functions called from a kernel are
+block's threads (on the host: for the device), `xadd p v` adds atomically (integers and floats) and gives what was
+there, on host or device. `gm n` is n bytes, cleared, that host and device share. Ordinary functions called from a kernel are
 compiled for the device too.
 
     gpu red p:*f32 n:i32 out:*f32 =
@@ -217,5 +218,5 @@ More are in `tests/`.
 
 ## Not there yet
 
-Closures, macros that run code at compile time, generics, modules, 2-D and 3-D launch shapes, float atomics, arm64 targets, and debug
+Closures, macros that run code at compile time, generics, modules, arm64 targets, and debug
 information.
