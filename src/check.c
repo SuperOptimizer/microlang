@@ -1928,6 +1928,7 @@ static void check_fn(Fn *f)
     c.fn = f;
     f->state = 1;
     fn_file = d->file;
+    ml_cur_file = d->file; /* (what the checker makes is of the function's file, in its errors) */
     for (k = 3; k < d->n; k++) {
         last = chk(&c, d->kid[k]);
         lastn = d->kid[k];
@@ -1945,6 +1946,7 @@ static void check_fn(Fn *f)
     }
     f->state = 2;
     fn_file = file;
+    ml_cur_file = file == 0xffff ? 0 : file;
 }
 
 static Ty *fn_ret(Fn *f)
