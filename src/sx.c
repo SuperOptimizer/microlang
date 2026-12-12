@@ -5,6 +5,8 @@
 #include "ml.h"
 
 const char *src_name = "-";
+const char *ml_files[256];
+u32 ml_nfiles, ml_cur_file;
 
 Node *node_new(int k, u32 line, u32 col)
 {
@@ -13,6 +15,7 @@ Node *node_new(int k, u32 line, u32 col)
     n->k = (u8)k;
     n->line = line;
     n->col = col;
+    n->file = (u16)ml_cur_file;
     return n;
 }
 
@@ -39,6 +42,7 @@ Node *node_copy(Node *n)
 {
     Node *c = node_new(n->k, n->line, n->col);
     u32 k;
+    c->file = n->file;
     c->sym = n->sym;
     c->f = n->f;
     c->s = n->s;
@@ -73,7 +77,8 @@ void ml_error_lc(u32 line, u32 col, const char *fmt, ...)
 void ml_error(Node *at, const char *fmt, ...)
 {
     va_list ap;
-    fprintf(stderr, "%s:%lu:%lu: error: ", src_name, at ? (unsigned long)at->line : 0UL, at ? (unsigned long)at->col : 0UL);
+    fprintf(stderr, "%s:%lu:%lu: error: ", at && ml_files[at->file] ? ml_files[at->file] : src_name,
+            at ? (unsigned long)at->line : 0UL, at ? (unsigned long)at->col : 0UL);
     va_start(ap, fmt);
     vfprintf(stderr, fmt, ap);
     va_end(ap);

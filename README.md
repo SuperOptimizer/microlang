@@ -78,7 +78,8 @@ Precedence, lowest first: `= += -= *= /= %= &= |= ^= <<= >>=` (right to left), `
 ## The language
 
 **Top level.** `name params = body` defines a function, `name = constant` a global, `name:T` a zero global,
-`rec Name field:T ...` a record, `mac name params = template` a macro, `ext name:T params` declares a C function. A function's body is the rest of its line or the lines indented under
+`rec Name field:T ...` a record, `mac name params = template` a macro, `use name` (or `use "path"`) the
+definitions of `name.ml` beside the file (each file once), `ext name:T params` declares a C function. A function's body is the rest of its line or the lines indented under
 it. A parameter without a type is generic: each set of argument types a function is called with gets its own
 copy, checked and compiled for them (`sq x = x*x` squares an `i64`, an `f32`, a `u8`; `len v = sqrt(v.x*v.x+v.y*v.y)`
 takes any record with `x` and `y`). Its `i64` copy is the function itself, its value when taken as a value. The return type is inferred from the returns and the last
@@ -220,5 +221,5 @@ More are in `tests/`.
 
 ## Not there yet
 
-Closures, macros that run code at compile time, modules, arm64 targets, and debug
+Closures, macros that run code at compile time, arm64 targets, and debug
 information.

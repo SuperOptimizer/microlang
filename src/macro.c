@@ -36,6 +36,7 @@ static Node *copy(Node *n)
 {
     Node *c = node_new(n->k, n->line, n->col);
     u32 k;
+    c->file = n->file;
     c->sym = n->sym;
     c->i = n->i;
     c->f = n->f;

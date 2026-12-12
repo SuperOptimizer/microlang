@@ -50,6 +50,7 @@ typedef struct Node {
     u8 lit;  /* checker: a literal (or arithmetic of literals) whose type gives way to the other operand's */
     u8 op;   /* reader: a symbol that stood alone as an operator */
     u8 paren; /* reader: a list written in parentheses, ((f x)) is a list of one */
+    u16 file; /* which of ml_files it was read from */
     u32 line, col;
     u32 sym; /* N_SYM: interned name */
     u64 i;   /* N_INT; N_SYM in a kernel: 1 + which of tx ty tz bx .. iz it is */
@@ -69,6 +70,8 @@ Node *node_sym(const char *name, u32 line, u32 col);
 Node *node_copy(Node *n); /* as the reader made it: nothing the checker added */
 int is_sym(Node *n, const char *name);
 extern const char *src_name;
+extern const char *ml_files[256]; /* the files read: the program's, and what it uses */
+extern u32 ml_nfiles, ml_cur_file;
 void ml_error(Node *at, const char *fmt, ...);
 void ml_error_lc(u32 line, u32 col, const char *fmt, ...);
 

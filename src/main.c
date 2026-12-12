@@ -60,6 +60,61 @@ static const char *const prelude[] = {
     "ext floor:f x:f",
     0};
 
+/* The top-level forms of the file at path into out, a file it uses (use name, use "path") in its place, each file
+   once; a used file's name is taken from where the file that uses it is */
+static void load(const char *path, Node *at, Node *out)
+{
+    u32 k, prev = ml_cur_file;
+    const char *prev_name = src_name;
+    size_t len;
+    char *text;
+    Node *top;
+    for (k = 1; k < ml_nfiles; k++)
+        if (strcmp(ml_files[k], path) == 0)
+            return;
+    text = (char *)os_read_file(path, &len);
+    if (!text) {
+        if (at)
+            ml_error(at, "cannot read %s", path);
+        fprintf(stderr, "ml: cannot read %s\n", path);
+        exit(1);
+    }
+    if (ml_nfiles == 256)
+        ml_error(at, "too many files");
+    ml_files[ml_nfiles] = src_name = path;
+    ml_cur_file = ml_nfiles++;
+    top = ml_read(text, len);
+    ml_cur_file = prev;
+    src_name = prev_name;
+    for (k = 0; k < top->n; k++) {
+        Node *n = top->kid[k];
+        u32 j;
+        if (!(n->k == N_LIST && n->n && is_sym(n->kid[0], "use"))) {
+            node_add(out, n);
+            continue;
+        }
+        for (j = 1; j < n->n; j++) {
+            Node *u = n->kid[j];
+            const char *name = u->k == N_STR ? u->s : u->k == N_SYM ? intern_str(u->sym) : 0;
+            const char *sl = strrchr(path, '/');
+            char *full;
+            if (!name)
+                ml_error(u, "use name, or use \"path\"");
+            full = (char *)xmalloc(strlen(path) + strlen(name) + 8);
+            if (name[0] == '/' || !sl)
+                full[0] = 0;
+            else {
+                memcpy(full, path, (size_t)(sl - path) + 1);
+                full[sl - path + 1] = 0;
+            }
+            strcat(full, name);
+            if (u->k == N_SYM)
+                strcat(full, ".ml");
+            load(full, u, out);
+        }
+    }
+}
+
 static void usage(void)
 {
     fprintf(stderr, "usage: ml [-c | -r | --sx | --ex | --ir] [-o out] [--ptx file.ptx] [-O0|-O1|-O2] file.ml [args for -r]\n");
@@ -130,14 +185,21 @@ int main(int argc, char **argv)
         buf_put(&b, prelude[k], strlen(prelude[k]));
         buf_u8(&b, '\n');
     }
+    ml_files[0] = "<prelude>";
+    ml_nfiles = 1;
     pre = ml_read((const char *)b.p, b.len);
-    text = os_read_file(in, &len);
-    if (!text) {
-        fprintf(stderr, "ml: cannot read %s\n", in);
-        return 1;
-    }
-    src_name = in;
-    top = ml_read((const char *)text, len);
+    top = node_list(1, 1);
+    if (sx == 1) { /* the file as it is: its uses stay uses */
+        text = os_read_file(in, &len);
+        if (!text) {
+            fprintf(stderr, "ml: cannot read %s\n", in);
+            return 1;
+        }
+        ml_files[1] = src_name = in;
+        ml_cur_file = ml_nfiles++;
+        top = ml_read((const char *)text, len);
+    } else
+        load(in, 0, top);
     if (sx == 2)
         top = ml_expand(top);
     if (sx) {

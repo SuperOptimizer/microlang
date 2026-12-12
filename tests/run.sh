@@ -24,9 +24,11 @@ for f in tests/*.ml; do
     [ -f "tests/$n.out" ] || { cp "$out" "tests/$n.out"; echo "new  tests/$n.out"; }
     "$ML" --sx "$f" > "$T/$n.sx" && "$ML" --sx "$T/$n.sx" > "$T/$n.sx2" || { bad "$n" "--sx fails"; continue; }
     cmp -s "$T/$n.sx" "$T/$n.sx2" || { bad "$n" "--sx does not read back to itself"; continue; }
-    "$ML" "$T/$n.sx" -o "$T/$n.x" && "$T/$n.x" > "$T/$n.xout" 2>&1
+    cp "$T/$n.sx" "tests/.$n.sx.ml" # (beside the test: what it uses is found from there)
+    "$ML" "tests/.$n.sx.ml" -o "$T/$n.x" && "$T/$n.x" > "$T/$n.xout" 2>&1
     st=$?
     [ $st -eq 0 ] || echo "exit=$st" >> "$T/$n.xout"
+    rm -f "tests/.$n.sx.ml"
     cmp -s "$T/$n.xout" "$out" || { bad "$n" "the s-expressions compile to a program that prints something else"; continue; }
     pass=$((pass + 1))
 done
