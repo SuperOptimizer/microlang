@@ -434,8 +434,8 @@ static Var *var_find(Fn *f, u32 name)
         if (v->name == name)
             return v;
     for (v = globals; v; v = v->next)
-        if (v->name == name)
-            return v;
+        if (v->name == name && (!f || !f->def || f->def->file == v->file || ml_deps[f->def->file][v->file >> 3] >> (v->file & 7) & 1))
+            return v; /* (a function sees the globals of its file and of what that uses, not of what uses it) */
     return 0;
 }
 
@@ -1187,8 +1187,7 @@ static Ty *chk_list(Cx *c, Node *n)
     /* ---- assignment and declarations ---- */
     if (strcmp(h, "=") == 0 && na == 2) {
         Node *l = n->kid[1], *r = n->kid[2];
-        Var *lv = l->k == N_SYM ? lookup(c->fn, l->sym) : 0;
-        if (l->k == N_SYM && (!lv || (lv->global && lv->file != l->file && c->fn))) { /* (another file's global: a local) */
+        if (l->k == N_SYM && !lookup(c->fn, l->sym)) {
             if (is_keyword(l->sym))
                 ml_error(l, "'%s' is a keyword", intern_str(l->sym));
             chk(c, r);

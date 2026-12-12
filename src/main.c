@@ -197,16 +197,16 @@ static Node *script(Node *top)
 #endif
 static const char *lib; /* ML_LIB in the environment, or the lib/ of the tree ml was built in */
 
-static void load(const char *path, Node *at, Node *out)
+static u32 load(const char *path, Node *at, Node *out)
 {
-    u32 k, prev = ml_cur_file;
+    u32 k, prev = ml_cur_file, self;
     const char *prev_name = src_name;
     size_t len;
     char *text;
     Node *top;
     for (k = 1; k < ml_nfiles; k++)
         if (strcmp(ml_files[k], path) == 0)
-            return;
+            return k;
     text = (char *)os_read_file(path, &len);
     if (!text && lib && *lib) {
         /* use std: microlang's own library */
@@ -215,7 +215,7 @@ static void load(const char *path, Node *at, Node *out)
         sprintf(lp, "%s/%s", lib, base);
         for (k = 1; k < ml_nfiles; k++)
             if (strcmp(ml_files[k], lp) == 0)
-                return;
+                return k;
         text = (char *)os_read_file(lp, &len);
         if (text)
             path = lp;
@@ -229,7 +229,7 @@ static void load(const char *path, Node *at, Node *out)
     if (ml_nfiles == 256)
         ml_error(at, "too many files");
     ml_files[ml_nfiles] = src_name = path;
-    ml_cur_file = ml_nfiles++;
+    self = ml_cur_file = ml_nfiles++;
     top = ml_read(text, len);
     if (!at)
         top = script(top); /* (the program's own file) */
@@ -259,9 +259,15 @@ static void load(const char *path, Node *at, Node *out)
             strcat(full, name);
             if (u->k == N_SYM)
                 strcat(full, ".ml");
-            load(full, u, out);
+            {
+                u32 d = load(full, u, out), w;
+                ml_deps[self][d >> 3] |= (u8)(1 << (d & 7)); /* (what a file uses, it sees: and what that uses) */
+                for (w = 0; w < 32; w++)
+                    ml_deps[self][w] |= ml_deps[d][w];
+            }
         }
     }
+    return self;
 }
 
 static void usage(void)

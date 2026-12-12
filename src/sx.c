@@ -7,6 +7,7 @@
 const char *src_name = "-";
 const char *ml_files[256];
 u32 ml_nfiles, ml_cur_file;
+u8 ml_deps[256][32];
 
 Node *node_new(int k, u32 line, u32 col)
 {

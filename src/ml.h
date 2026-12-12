@@ -80,6 +80,7 @@ int is_sym(Node *n, const char *name);
 extern const char *src_name;
 extern const char *ml_files[256]; /* the files read: the program's, and what it uses */
 extern u32 ml_nfiles, ml_cur_file;
+extern u8 ml_deps[256][32]; /* ml_deps[a] has bit b: file a uses file b (or uses what uses it): it sees b's globals */
 void ml_error(Node *at, const char *fmt, ...);
 void ml_error_lc(u32 line, u32 col, const char *fmt, ...);
 
