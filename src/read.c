@@ -522,6 +522,12 @@ static void read_items(Items *it, int depth, int close, int *lead, int *trail)
             continue;
         }
         if (*p == '[' && p + 1 < end && p[1] == ']') {
+            if (p + 2 < end && (idstart((u8)p[2]) || p[2] == '*' || p[2] == '[')) { /* []T: a type (mk []T n) */
+                items_add(it, read_type());
+                if (!at_end_of_item() && !(p < end && *p == ':'))
+                    rerr("unexpected character");
+                continue;
+            }
             p += 2;
             items_add(it, node_sym("[]", line, col));
             continue;

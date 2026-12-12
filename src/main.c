@@ -103,6 +103,8 @@ static int mentions(Node *n, u32 sym)
     u32 k;
     if (n->k == N_SYM)
         return n->sym == sym;
+    if (n->k == N_LIST && n->n == 3 && is_sym(n->kid[0], ".")) /* (a field's name is not a variable's) */
+        return mentions(n->kid[1], sym);
     for (k = 0; n->k == N_LIST && k < n->n; k++)
         if (mentions(n->kid[k], sym))
             return 1;

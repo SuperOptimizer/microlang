@@ -622,10 +622,17 @@ static int is_each(Cx *c, Node *n)
     Var *v;
     if (!s || x->k != N_SYM || fn_find(x->sym) || is_keyword(x->sym))
         return 0;
-    if (!var_find(c->fn, x->sym))
+    if (!var_find(c->fn, x->sym) || var_find(c->fn, x->sym)->each)
         return 1;
     if (s->k == N_SYM && (v = var_find(c->fn, s->sym)) != 0)
         return v->ty->k == K_ARR || v->ty->slice || v->ty->map;
+    if (head(s) && strcmp(head(s), "[]") == 0 && s->n == 3 && !(head(s->kid[2]) && strcmp(head(s->kid[2]), "..") == 0)) {
+        /* a[i], which as a while's body would do nothing: over it when it holds what x is */
+        Ty *t;
+        chk(c, s);
+        t = node_aty(s);
+        return (t->k == K_ARR || t->slice) && t->b == var_find(c->fn, x->sym)->ty;
+    }
     return head(s) && strcmp(head(s), "[]") == 0 &&
            (s->n == 2 || (s->n == 3 && head(s->kid[2]) && strcmp(head(s->kid[2]), "..") == 0));
 }
@@ -895,8 +902,14 @@ static Ty *chk_list(Cx *c, Node *n)
             }
             n->i = 1;
             x->var = var_find(c->fn, x->sym);
-            if (!x->var)
+            if (x->var && x->var->each && x->var->ty != t->b) {
+                x->var->name = intern_cstr(" "); /* (the uses before are of it already) */
+                x->var = 0;
+            }
+            if (!x->var) {
                 x->var = var_new(&c->fn->vars, x->sym, t->b);
+                x->var->each = 1;
+            }
             can_assign(x, x->var->ty, t->b);
             set(x, x->var->ty, 0);
             for (k = 3; k < n->n; k++)
@@ -1161,6 +1174,7 @@ static Ty *chk_list(Cx *c, Node *n)
         if (!v) {
             v = var_new(&globals, name, t ? t : declared_type(n->kid[2]));
             v->global = 1;
+            v->file = n->file;
         }
         can_assign(n->kid[2], v->ty, n->kid[2]->ty);
         n->kid[0] = node_sym("=", n->kid[0]->line, n->kid[0]->col); /* (from now on an assignment of it) */
@@ -1172,7 +1186,8 @@ static Ty *chk_list(Cx *c, Node *n)
     /* ---- assignment and declarations ---- */
     if (strcmp(h, "=") == 0 && na == 2) {
         Node *l = n->kid[1], *r = n->kid[2];
-        if (l->k == N_SYM && !lookup(c->fn, l->sym)) {
+        Var *lv = l->k == N_SYM ? lookup(c->fn, l->sym) : 0;
+        if (l->k == N_SYM && (!lv || (lv->global && lv->file != l->file && c->fn))) { /* (another file's global: a local) */
             if (is_keyword(l->sym))
                 ml_error(l, "'%s' is a keyword", intern_str(l->sym));
             chk(c, r);
@@ -1677,6 +1692,7 @@ void check_program(Node *top)
                 ml_error(n, "'%s' is defined twice", intern_str(name));
             v = var_new(&globals, name, t);
             v->global = 1;
+            v->file = n->file;
             n->var = v;
             can_assign(n->kid[2], t, n->kid[2]->ty);
             if (n->kid[1]->k == N_SYM)
@@ -1690,6 +1706,7 @@ void check_program(Node *top)
                 ml_error(n, "'%s' is defined twice", intern_str(n->kid[1]->sym));
             v = var_new(&globals, n->kid[1]->sym, t);
             v->global = 1;
+            v->file = n->file;
             n->var = v;
         } else if (h && strcmp(h, "rec") == 0) {
             ;

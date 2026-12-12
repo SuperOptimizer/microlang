@@ -107,7 +107,9 @@ the type of the other operand, so `x:u8 + 1` is a `u8` (`i64` / `f64` when nothi
 ceremony.
 
 **Variables.** A variable is declared by its first assignment (`x = 5`) or by its type (`x:i32`, which starts at 0;
-`x:u8 = 250`). It lives for the whole function, as in Python.
+`x:u8 = 250`). It lives for the whole function, as in Python; a later `@ x s` may make a loop's `x` again with
+another type. In a function, `name = e` assigns a global only of the function's own file: a library's `n = 0` is
+its own local whatever globals the program has.
 
 **Forms.**
 

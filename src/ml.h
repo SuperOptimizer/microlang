@@ -100,6 +100,8 @@ struct Var {
     u32 capi;
     Var *capof;
     u8 shared; /* sh x:T in a kernel: one for the block, in the device's shared memory (global, by its symbol) */
+    u8 each;   /* made by @ x s: another @ may make x again, of another type */
+    u16 file;  /* global: the file that defines it (a function of another file assigning the name makes a local) */
     u32 sym;  /* global: object symbol */
     u32 slot; /* local: stack slot (generator) */
     Var *next;
