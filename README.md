@@ -122,7 +122,7 @@ its own local whatever globals the program has.
 | `br`, `co` | break, continue |
 | `^e`, `^` | return |
 | `pr a b ...` | print, space-separated, newline; a format from the types (`%s` for `*u8`) |
-| `fm a b ...` | what `pr` would print (no newline), as a new `[]u8` |
+| `fm a b ...` | what `pr` would print (no newline), as a new `[]u8` (open_memstream) |
 | `mk T n` | a new `[]T` of n, cleared (calloc) |
 | `[a b c]` | an array of them, `(ar a b c)` (`@ d [1 -1 w -w]`, `[[1 0] [0 1]]`); it becomes a slice where one is wanted, and `a = b` copies an array |
 | `sz(T)`, `sz(e)` | size in bytes, of a type or of an expression's type (e not evaluated) |
@@ -159,8 +159,9 @@ Names in the template that end in `_` are new at each expansion, so temporaries 
 **Slices.** `[]T` is `{p:*T n:i64}`: `a[lo..hi]` slices an array, a pointer or a slice, `a[]` is all of an array,
 `s[i]` indexes, `s.n` and `s.p` are its length and pointer. An array passed or assigned where a slice is wanted
 becomes a slice of all of it. `pr` prints a slice or an array as `[1 2 3]`, and a `[]u8` as its text. There are
-no bounds checks. `==` and `!=` of slices compare what they hold (a string literal is a `[]u8` there):
-`w == "the"`. `hs x` hashes a number or what a slice holds (a `u64`).
+no bounds checks. `==`, `!=`, `<` ... of slices and arrays compare what they hold, element by element (`<` puts
+the shorter first): `w == "the"`, `sort` of a `[][]u8`. A string literal is a `[N]u8`, so a slice where one is
+wanted, and a `*u8` to C. `hs x` hashes a number or what a slice holds (a `u64`).
 
     sum s:[]i =
       t = 0
@@ -227,9 +228,10 @@ compiled for the device too.
 `mn`, `mx`, `cnt s f`, `any s f`, `all s f`, `find s v` (an index or -1), `fill s v`, `iota`, `rev`, `sort`, `tab n f` (a new slice of f(0) .. f(n-1)), and the
 macro `sw a b`. They take slices; an array given to an untyped parameter is a slice of all of it. `push &s v` and
 `pop(&s)` grow and shrink a slice (start with `s:[]T`; it is realloc'd at powers of two). `rdi`, `rdf` read a
-number from stdin, `rdl` a line as a new `[]u8`, `rda` all of stdin; `eof` is 1 once input ran out. Text is
-`[]u8`: `cs p` makes one of a C string, `sp s` splits it at blanks (a slice of slices of it), `eq a b` and
-`cat a b` compare and join any two slices. `has`, `dl`, `top` are for maps.
+number from stdin, `rdl` a line as a new `[]u8`, `rda` all of stdin, `ls` its lines (`@ l ls: ...`); `eof` is 1
+once input ran out. Text is `[]u8`: `cs p` makes one of a C string, `sp s` splits it at blanks and `sc s c` at
+each `c` (slices of it), `pi s` and `pf s` read the number it begins with, `eq a b` and `cat a b` compare and join
+any two slices. `has`, `dl`, `ks` (the keys, a new slice), `top` are for maps.
 
     use std
     main =

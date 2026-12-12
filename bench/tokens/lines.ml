@@ -1,5 +1,2 @@
 use std
-l = rdl
-@ !eof
-  pr l.n l
-  l = rdl
+@ l ls: pr l.n l

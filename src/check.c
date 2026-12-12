@@ -534,6 +534,8 @@ static Ty *declared_type(Node *val)
 
 Ty *node_aty(Node *n)
 {
+    if (n->k == N_STR) /* "text": its bytes, [N]u8 (to C, a *u8) */
+        return ty_arr(t_u8, n->n);
     if (n->k == N_SYM && n->var && n->var->ty->k == K_ARR)
         return n->var->ty;
     if (n->k == N_LIST && n->n == 3 && n->op == 1 && is_sym(n->kid[0], ".") && n->kid[1]->ty) {
@@ -996,9 +998,8 @@ static Ty *chk_list(Cx *c, Node *n)
             chk(c, n->kid[k]);
             need_value(n->kid[k]);
             t = node_aty(n->kid[k]);
-            if ((t->slice && t->b != t_u8 && t->b != t_i8) || (t->k == K_ARR && t->b != t_u8 && t->b != t_i8) ||
-                (t->k == K_REC && !t->slice))
-                ml_error(n->kid[k], "fm takes numbers, pointers and text, not %s", tyname(t));
+            if (t->lam)
+                ml_error(n->kid[k], "fm of a lambda");
         }
         return set(n, ty_slice(t_u8), 0);
     }
@@ -1378,6 +1379,17 @@ static Ty *chk_list(Cx *c, Node *n)
         Ty *a = chk(c, n->kid[1]), *b = chk(c, n->kid[2]);
         need_value(n->kid[1]);
         need_value(n->kid[2]);
+        if (node_aty(n->kid[1])->k == K_ARR || node_aty(n->kid[2])->k == K_ARR)
+            a = b = ty_slice(t_u8); /* (arrays: by what they hold, as slices) */
+        if ((a->slice || b->slice) && (h[0] == '<' || h[0] == '>')) { /* in order of what they hold: (< (_cmp a b) 0) */
+            if (n->kid[1]->k == N_STR)
+                n->kid[1] = str_slice(n->kid[1]);
+            if (n->kid[2]->k == N_STR)
+                n->kid[2] = str_slice(n->kid[2]);
+            n->kid[1] = form(n, "_cmp", n->kid[1], n->kid[2]);
+            n->kid[2] = node_new(N_INT, n->line, n->col);
+            return chk(c, n);
+        }
         if ((a->slice || b->slice) && (h[0] == '=' || h[0] == '!')) { /* slices are equal when what they hold is */
             if (n->kid[1]->k == N_STR)
                 n->kid[1] = str_slice(n->kid[1]);

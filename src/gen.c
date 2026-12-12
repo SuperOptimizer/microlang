@@ -482,6 +482,9 @@ static u32 fn_sym(Fn *f)
 }
 
 /* one value's conversion in a printf format, and its argument; a record as {a b} */
+static void pr_flush(Buf *fmt, u32 *args, u32 na);
+static void pr_seq(u32 base, u32 count, Ty *et, int map);
+
 static void pr_val(Buf *fmt, u32 **args, u32 *na, u32 *cap, u32 v, Ty *t, int lit)
 {
     const char *f;
@@ -493,6 +496,15 @@ static void pr_val(Buf *fmt, u32 **args, u32 *na, u32 *cap, u32 v, Ty *t, int li
         }
         (*args)[(*na)++] = ir_ins(F, OP_TRUNC, IT_I32, ir_load(F, IT_I64, M_64, ir_ins(F, OP_ADD, IT_I64, v, ir_const(F, IT_I64, 8))), 0);
         (*args)[(*na)++] = ir_load(F, IT_I64, M_64, v);
+        return;
+    }
+    if (t->slice || t->map) { /* (inside a record or a slice) */
+        buf_u8(fmt, t->map ? '{' : '[');
+        pr_flush(fmt, *args, *na);
+        *na = 1;
+        pr_seq(ir_load(F, IT_I64, M_64, v), ir_load(F, IT_I64, M_64, ir_ins(F, OP_ADD, IT_I64, v, ir_const(F, IT_I64, t->map ? 16 : 8))),
+               t->b, t->map);
+        buf_u8(fmt, t->map ? '}' : ']');
         return;
     }
     if (t->k == K_REC) {
@@ -530,6 +542,8 @@ static void pr_val(Buf *fmt, u32 **args, u32 *na, u32 *cap, u32 v, Ty *t, int li
 }
 
 
+static u32 pr_to; /* fm: the FILE (open_memstream's) pr's code writes to; 0: stdout, printf */
+
 static void pr_flush(Buf *fmt, u32 *args, u32 na)
 {
     Node sn;
@@ -538,7 +552,14 @@ static void pr_flush(Buf *fmt, u32 *args, u32 na)
     sn.s = (char *)fmt->p;
     sn.n = (u32)fmt->len - 1;
     args[0] = ir_addr(F, str_sym(&sn), 0);
-    ir_call(F, IT_I32, ir_addr(F, fn_sym(libc_fn("printf")), 0), args, na, 1, 0);
+    if (pr_to) {
+        u32 *a = (u32 *)xmalloc((na + 1) * sizeof(u32));
+        a[0] = pr_to;
+        memcpy(a + 1, args, na * sizeof(u32));
+        ir_call(F, IT_I32, ir_addr(F, csym("fprintf"), 0), a, na + 1, 2, 0);
+        free(a);
+    } else
+        ir_call(F, IT_I32, ir_addr(F, fn_sym(libc_fn("printf")), 0), args, na, 1, 0);
     fmt->len = 0;
 }
 
@@ -593,8 +614,8 @@ static void pr_seq(u32 base, u32 count, Ty *et, int map)
     free(args);
 }
 
-/* pr a b c: printf with a format made from the types, a space between, a newline after */
-static void gen_pr(Node *n)
+/* pr a b c: printf with a format made from the types, a space between, a newline after (nl) */
+static void gen_pr(Node *n, int nl)
 {
     Buf fmt;
     u32 cap = 16, *args = (u32 *)xmalloc(cap * sizeof(u32)), k, na = 1;
@@ -639,7 +660,8 @@ static void gen_pr(Node *n)
         }
         pr_val(&fmt, &args, &na, &cap, v, decay(a->ty), a->lit);
     }
-    buf_u8(&fmt, '\n');
+    if (nl)
+        buf_u8(&fmt, '\n');
     pr_flush(&fmt, args, na);
     buf_free(&fmt);
     free(args);
@@ -648,45 +670,16 @@ static void gen_pr(Node *n)
 /* fm a b c: what pr a b c prints (without its newline), as a new []u8: snprintf twice, to measure, then to write */
 static u32 gen_fm(Node *n)
 {
-    Buf fmt;
-    u32 cap = 16, *args = (u32 *)xmalloc(cap * sizeof(u32)), k, na = 3, len, p;
-    Node sn;
-    memset(&fmt, 0, sizeof fmt);
-    for (k = 1; k < n->n; k++) {
-        Node *a = n->kid[k];
-        u32 v = gen(a);
-        if (k > 1)
-            buf_u8(&fmt, ' ');
-        if (a->ty->slice) { /* []u8 */
-            buf_put(&fmt, "%.*s", 4);
-            if (na + 2 >= cap) {
-                cap *= 2;
-                args = (u32 *)xrealloc(args, cap * sizeof(u32));
-            }
-            args[na++] = ir_ins(F, OP_TRUNC, IT_I32, ir_load(F, IT_I64, M_64, ir_ins(F, OP_ADD, IT_I64, v, ir_const(F, IT_I64, 8))), 0);
-            args[na++] = ir_load(F, IT_I64, M_64, v);
-            continue;
-        }
-        pr_val(&fmt, &args, &na, &cap, v, decay(a->ty), a->lit);
-    }
-    buf_u8(&fmt, 0);
-    memset(&sn, 0, sizeof sn);
-    sn.s = (char *)fmt.p;
-    sn.n = (u32)fmt.len - 1;
-    args[0] = ir_const(F, IT_I64, 0);
-    args[1] = ir_const(F, IT_I64, 0);
-    args[2] = ir_addr(F, str_sym(&sn), 0);
-    len = ir_ins(F, OP_SEXT32, IT_I64, ir_call(F, IT_I32, ir_addr(F, csym("snprintf"), 0), args, na, 3, 0), 0);
-    {
-        u32 one = ir_ins(F, OP_ADD, IT_I64, len, ir_const(F, IT_I64, 1));
-        p = ir_call(F, IT_I64, ir_addr(F, fn_sym(libc_fn("malloc")), 0), &one, 1, 0xffffffffU, 0);
-        args[0] = p;
-        args[1] = one;
-    }
-    ir_call(F, IT_I32, ir_addr(F, csym("snprintf"), 0), args, na, 3, 0);
-    buf_free(&fmt);
-    free(args);
-    return mk_slice(n->ty, p, len);
+    /* f = open_memstream(&p, &len); what pr prints, to f; fclose(f); {p len} */
+    u32 ps = ir_new_slot(F, 8, 8), ls = ir_new_slot(F, 8, 8), a[2], f, saved = pr_to;
+    a[0] = ir_slot_addr(F, ps, 0);
+    a[1] = ir_slot_addr(F, ls, 0);
+    f = ir_call(F, IT_I64, ir_addr(F, csym("open_memstream"), 0), a, 2, 0xffffffffU, 0);
+    pr_to = f;
+    gen_pr(n, 0);
+    pr_to = saved;
+    ir_call(F, IT_I32, ir_addr(F, csym("fclose"), 0), &f, 1, 0xffffffffU, 0);
+    return mk_slice(n->ty, load(ir_slot_addr(F, ps, 0), t_i64), load(ir_slot_addr(F, ls, 0), t_i64));
 }
 
 static u32 gen_call(Node *n)
@@ -820,7 +813,7 @@ static u32 gen_list(Node *n)
         return 0;
     }
     if (is(h, "pr")) {
-        gen_pr(n);
+        gen_pr(n, 1);
         return 0;
     }
     if (is(h, "sync") && na == 0) {

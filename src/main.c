@@ -68,6 +68,10 @@ static const char *const prelude[] = {
     "  x = (x ^ (x>>27)) * 0x94d049bb133111eb",
     "  x ^ (x>>31)",
     "_eqs a b = a.n == b.n && memcmp(a.p b.p a.n*sz(a[0])) == 0",
+    /* < > <= >= of slices: (_cmp a b) against 0, element by element, then the shorter first */
+    "_cmp a b =",
+    "  @ i 0..(? a.n < b.n a.n b.n): ? a[i] != b[i]: ^(? a[i] < b[i] -1 1)",
+    "  a.n - b.n",
     /* d[k] is *_mat(&d k): open addressing, linear probing; h is the hash with its low bit set, 0 a free place;
        at half full the places double */
     "_mat d k =",

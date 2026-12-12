@@ -94,9 +94,42 @@ sp s =
       ? i > a: push &r s[a..i]
       a = i+1
   r
+# ls: the lines of stdin (without their newlines), slices of one new []u8
+ls =
+  s = rda
+  ? s.n && s[s.n-1] == 10: s.n -= 1
+  r = sc(s 10)
+  ? !s.n: r.n = 0
+  r
+# sc s c: s cut at each c (empty pieces too: sc("a,,b" ',') is [a  b]); pi s, pf s: the number s begins with
+sc s c =
+  r = (&s)[0..0]
+  r.p = 0
+  a = 0
+  @ i 0..s.n+1
+    ? i == s.n || s[i] == c:
+      push &r s[a..i]
+      a = i+1
+  r
+ext strtod:f s:*u8 e:**u8
+pf s =
+  b:[64]u8
+  n = ? s.n < 63 s.n 63
+  memcpy &b s.p n
+  strtod &b 0
+pi s =
+  i = 0
+  @ i < s.n && s[i] == ' ': i += 1
+  g = ? i < s.n && s[i] == '-' 1 0
+  i += g
+  v = 0
+  @ i < s.n && s[i] >= '0' && s[i] <= '9'
+    v = v*10 + s[i] - '0'
+    i += 1
+  ? g -v v
 # text is []u8 (fm a b ... makes one, as pr would print it): cs a C string as a slice; eq (==: slices are equal when
 # what they hold is) and cat of any slices
-cs p = p[0..strlen(p)]
+cs p:*u8 = p[0..strlen(p)]
 eq a b = a == b
 cat a b =
   s = a
@@ -113,7 +146,7 @@ tab n f =
   @ i 0..n: push &s (? i f(i) v)
   s
 # maps [K]V: d[k] is k's value, made (zero) when k is not there; @ e d: each entry (a copy), e.k and e.v; d.n of them.
-# has d k: is k there (not making it); dl &d k: take k out (1 if it was there); top d: the entry of greatest v
+# has d k: is k there (not making it); dl &d k: take k out (1 if it was there); ks d: its keys, a new slice; top d: the entry of greatest v
 # (h 0 when d is empty)
 has d k =
   ? !d.c: ^0
@@ -141,6 +174,11 @@ dl d k =
       ? !(? i <= j (i < r && r <= j) (i < r || r <= j)): br
     d.p[i] = d.p[j]
     i = j
+ks d =
+  r = (&d.p[0].k)[0..0]
+  r.p = 0
+  @ e d: push &r e.k
+  r
 top d =
   j = -1
   @ i 0..d.c: ? d.p[i].h && (j < 0 || d.p[i].v > d.p[j].v): j = i
