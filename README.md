@@ -122,7 +122,7 @@ ceremony.
 | `pr a b ...` | print, space-separated, newline; a format from the types (`%s` for `*u8`) |
 | `fm a b ...` | what `pr` would print (no newline), as a new `[]u8` |
 | `mk T n` | a new `[]T` of n, cleared (calloc) |
-| `[a b c]` | an array of them, `(ar a b c)` (`@ d [1 -1 w -w]`; it becomes a slice where one is wanted) |
+| `[a b c]` | an array of them, `(ar a b c)` (`@ d [1 -1 w -w]`, `[[1 0] [0 1]]`); it becomes a slice where one is wanted, and `a = b` copies an array |
 | `sz(T)`, `sz(e)` | size in bytes, of a type or of an expression's type (e not evaluated) |
 | `do a b ...` | sequence; its value is the last |
 | `*p`, `&x`, `p[i]`, `p+n`, `p-q` | memory, scaled as in C |

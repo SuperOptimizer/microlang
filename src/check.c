@@ -566,8 +566,11 @@ static void can_assign(Node *at, Ty *to, Ty *from)
                          "parameter", tyname(to));
         return;
     }
-    if (to->k == K_ARR)
-        ml_error(at, "an array cannot be assigned");
+    if (to->k == K_ARR) { /* an array is copied, from one of its own type */
+        if (from != to && node_aty(at) != to)
+            ml_error(at, "%s cannot become %s", tyname(node_aty(at)), tyname(to));
+        return;
+    }
     if (from->k == K_VOID)
         ml_error(at, "this has no value");
     if (to->k == K_FN || from->k == K_FN) {
@@ -947,8 +950,6 @@ static Ty *chk_list(Cx *c, Node *n)
             t = declared_type(n->kid[1]) == t_f64 || t->k == K_FLT ? t_f64 : t_i64;
         if (!ty_isnum(t))
             t = node_aty(n->kid[1]);
-        if (t->k == K_ARR)
-            ml_error(n, "an array of arrays: [N][M]T is not there yet");
         for (k = 1; k < n->n; k++)
             can_assign(n->kid[k], t, n->kid[k]->ty);
         return set(n, ty_arr(t, na), 0);
@@ -1195,8 +1196,11 @@ static Ty *chk_list(Cx *c, Node *n)
             return set(n, t, 0);
         }
         chk(c, l);
-        if (l->k == N_SYM && l->var && l->var->ty->k == K_ARR)
-            ml_error(l, "an array cannot be assigned: copy it with memcpy");
+        if (l->k == N_SYM && l->var && l->var->ty->k == K_ARR) { /* a = b: the array copied */
+            chk(c, r);
+            can_assign(r, l->var->ty, r->ty);
+            return set(n, t_void, 0);
+        }
         if (!is_lvalue(l))
             ml_error(l, "this cannot be assigned");
         chk(c, r);

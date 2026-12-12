@@ -624,7 +624,7 @@ static void chains(Node **it, u32 n, Items *out)
             /* an operand: prefix operators, then an element */
             Node *pre[16], *x;
             u32 npre = 0;
-            while (i < n && is_op_item(it[i])) {
+            while (i < n && is_op_item(it[i]) && !(i + 1 == n && is_sym(it[i], "^"))) { /* (^ last: a bare return) */
                 if (npre == 16)
                     ml_error(it[i], "too many prefix operators");
                 pre[npre++] = it[i++];
@@ -647,7 +647,7 @@ static void chains(Node **it, u32 n, Items *out)
                 ostk[no++] = it[i++];
                 continue;
             }
-            if (i < n && is_op_item(it[i]))
+            if (i < n && is_op_item(it[i]) && !(i + 1 == n && is_sym(it[i], "^")))
                 ml_error(it[i], i + 1 < n ? "'%s' is not an infix operator" : "an operand expected after '%s'",
                          intern_str(it[i]->sym));
             break;
