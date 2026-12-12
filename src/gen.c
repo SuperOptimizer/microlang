@@ -1168,7 +1168,7 @@ static void gen_device(void)
     ptx_obj = O;
     dev_gen = 1;
     for (f = fns; f; f = f->next)
-        if (!f->ext) {
+        if (!f->ext && f->state == 2) {
             gen_body(f);
             func_stash(F, 4 + 8);
         }
@@ -1215,7 +1215,7 @@ int gen_program(Node *top, Obj *o, int dump_ir)
     if (kernels && !dump_ir)
         gen_device();
     for (f = fns; f; f = f->next)
-        if (!f->ext && !f->kernel)
+        if (!f->ext && !f->kernel && f->state == 2) /* (a generic function's own copy is made only if it is used) */
             gen_fn(f, dump_ir);
     return kernels || gpu_used;
 }

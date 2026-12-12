@@ -443,6 +443,78 @@ static Ty *fn_type(Fn *f)
     return ty_fn(fn_ret(f), f->pty, f->nparams);
 }
 
+static void check_fn(Fn *f);
+static void declare_params(Fn *f, Node *list, u32 from, int is_ext);
+
+/* a name for a type, of letters, digits and _ */
+static void ty_mangle(Ty *t, Buf *b)
+{
+    Buf s;
+    size_t k;
+    memset(&s, 0, sizeof s);
+    ty_str(t, &s);
+    for (k = 0; k < s.len; k++) {
+        u8 ch = s.p[k];
+        buf_u8(b, ch == '*' ? 'p' : ch == '[' ? 'a' : ch == ']' ? '_' : (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') ||
+                   (ch >= 'A' && ch <= 'Z') || ch == '_' ? ch : '_');
+    }
+    buf_free(&s);
+}
+
+/* The copy of the generic f for the types of the arguments of the call n: f itself when every untyped parameter
+   gets an i64, else one made (once) from f's definition as written, with those types, named f__T1_T2 */
+static Fn *instance(Fn *f, Node *n)
+{
+    Ty *ts[64];
+    Fn *g;
+    u32 k;
+    int same = 1;
+    Buf nm;
+    Node *d;
+    for (k = 0; k < f->nparams; k++) {
+        Node *a = n->kid[k + 1];
+        ts[k] = f->pty[k];
+        if (k < 64 && (f->untyped >> k & 1)) {
+            ts[k] = a->lit ? (a->ty->k == K_FLT ? t_f64 : t_i64) : a->ty;
+            if (ts[k]->k == K_VOID)
+                ml_error(a, "this has no value");
+        }
+        same &= ts[k] == f->pty[k];
+    }
+    if (same) {
+        f->used = 1;
+        return f;
+    }
+    for (g = f->inst; g; g = g->inst_next)
+        if (memcmp(g->pty, ts, f->nparams * sizeof(Ty *)) == 0)
+            return g;
+    memset(&nm, 0, sizeof nm);
+    buf_put(&nm, intern_str(f->name), strlen(intern_str(f->name)));
+    buf_put(&nm, "_", 1);
+    for (k = 0; k < f->nparams; k++) {
+        buf_u8(&nm, '_');
+        ty_mangle(ts[k], &nm);
+    }
+    buf_u8(&nm, 0);
+    d = node_copy(f->def);
+    g = fn_add(intern_cstr((char *)nm.p), n);
+    buf_free(&nm);
+    g->def = d;
+    g->ret = f->ret_said ? f->ret : 0;
+    g->ret_said = f->ret_said;
+    declare_params(g, d->kid[2], 0, 0);
+    for (k = 0; k < f->nparams; k++) {
+        Var *v;
+        g->pty[k] = ts[k];
+        for (v = g->vars; v; v = v->next)
+            if (v->param && v->name == g->pname[k])
+                v->ty = ts[k];
+    }
+    g->inst_next = f->inst;
+    f->inst = g;
+    return g;
+}
+
 static Ty *chk_call(Cx *c, Node *n)
 {
     Fn *f = fn_find(n->kid[0]->sym);
@@ -467,9 +539,12 @@ static Ty *chk_call(Cx *c, Node *n)
     for (k = 1; k < n->n; k++) {
         chk(c, n->kid[k]);
         need_value(n->kid[k]);
+    }
+    if (f->untyped)
+        n->fn = f = instance(f, n);
+    for (k = 1; k < n->n; k++)
         if (k - 1 < f->nparams)
             can_assign(n->kid[k], f->pty[k - 1], n->kid[k]->ty);
-    }
     return set(n, fn_ret(f), 0);
 }
 
@@ -616,6 +691,8 @@ static Ty *chk_list(Cx *c, Node *n)
             Node *d = node_list(n->line, n->col);
             Fn *f;
             sprintf(name, "__ml_fn_%lu_%lu", (unsigned long)n->line, (unsigned long)n->col);
+            for (k = 1; fn_find(intern_cstr(name)); k++) /* (a lambda in each copy of a generic function) */
+                sprintf(name, "__ml_fn_%lu_%lu_%lu", (unsigned long)n->line, (unsigned long)n->col, (unsigned long)k);
             node_add(d, n->kid[0]);
             node_add(d, node_sym(name, n->line, n->col));
             for (k = 1; k < n->n; k++)
@@ -974,6 +1051,7 @@ static Ty *chk(Cx *c, Node *n)
                 ml_error(n, "'%s' is a kernel: go %s grid block args...", s, s);
             if (fn_find(n->sym)) { /* f: its address */
                 n->fn = fn_find(n->sym);
+                n->fn->used = 1;
                 return set(n, fn_type(n->fn), 0);
             }
             if (c->fn && c->fn->lambda)
@@ -1169,6 +1247,10 @@ void check_program(Node *top)
             f->ret = rt;
             f->ret_said = rt != 0;
             declare_params(f, n->kid[2], 0, 0);
+            if (h[0] == 'f')
+                for (j = 0; j < f->nparams && j < 64; j++)
+                    if (n->kid[2]->kid[j]->k == N_SYM)
+                        f->untyped |= (u64)1 << j;
             if (f->variadic)
                 ml_error(n, "functions of microlang do not take '...' yet");
             if (h[0] == 'g') {
@@ -1225,7 +1307,7 @@ void check_program(Node *top)
             ml_error(n, "the top level holds records (rec Name field:T ...), functions (name params = body), globals (name = constant, name:T) and ext");
     }
     for (f = fns; f; f = f->next)
-        if (!f->ext && f->state == 0)
+        if (!f->ext && f->state == 0 && (!f->untyped || f->used))
             check_fn(f);
     /* a guess that was wrong: everything again, now that what each function returns is known */
     for (k = 0; k < 4; k++) {
@@ -1242,7 +1324,7 @@ void check_program(Node *top)
                 f->has_ret = 0;
             }
         for (f = fns; f; f = f->next)
-            if (!f->ext && f->state == 0)
+            if (!f->ext && f->state == 0 && (!f->untyped || f->used))
                 check_fn(f);
     }
 }

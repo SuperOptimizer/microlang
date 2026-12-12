@@ -35,6 +35,25 @@ Node *node_sym(const char *name, u32 line, u32 col)
     return n;
 }
 
+Node *node_copy(Node *n)
+{
+    Node *c = node_new(n->k, n->line, n->col);
+    u32 k;
+    c->sym = n->sym;
+    c->f = n->f;
+    c->s = n->s;
+    c->paren = n->paren;
+    if (n->k == N_INT)
+        c->i = n->i;
+    if (n->k == N_SYM)
+        c->op = n->op;
+    if (n->k == N_STR)
+        c->n = n->n;
+    for (k = 0; n->k == N_LIST && k < n->n; k++)
+        node_add(c, node_copy(n->kid[k]));
+    return c;
+}
+
 int is_sym(Node *n, const char *name)
 {
     return n && n->k == N_SYM && strcmp(intern_str(n->sym), name) == 0;

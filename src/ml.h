@@ -66,6 +66,7 @@ Node *node_new(int k, u32 line, u32 col);
 Node *node_list(u32 line, u32 col);
 void node_add(Node *l, Node *k);
 Node *node_sym(const char *name, u32 line, u32 col);
+Node *node_copy(Node *n); /* as the reader made it: nothing the checker added */
 int is_sym(Node *n, const char *name);
 extern const char *src_name;
 void ml_error(Node *at, const char *fmt, ...);
@@ -105,6 +106,10 @@ struct Fn {
     u8 lambda;   /* written in place: (fn (params) body) */
     u8 guessed;  /* a call was given i64 while what it returns was still being worked out */
     u8 kernel;   /* gpu name params = body: device code, launched with go */
+    u64 untyped; /* parameters written without a type: the function is generic, one copy for each set of their types */
+    u8 used;     /* generic: the copy that is the function itself (its untyped parameters i64) is called or taken */
+    Fn *inst;    /* generic: its other copies */
+    Fn *inst_next;
     u32 sym;     /* object symbol */
     Fn *next;
 };
