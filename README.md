@@ -298,4 +298,5 @@ More are in `tests/`.
 
 ## Not there yet
 
-Macros that run code at compile time, and arm64 targets.
+Macros that run code at compile time, and arm64 targets. Nothing frees what `mk`, `push`, maps and element-wise
+expressions allocate (there is no collector; `free(s.p)` by hand).
