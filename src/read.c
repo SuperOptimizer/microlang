@@ -569,7 +569,10 @@ static Node *read_group(int close, u32 line, u32 col, int args)
     if (p >= end || *p != close)
         ml_error_lc(line, col, "unclosed '%c'", close == ')' ? '(' : '[');
     p++;
-    if (args) {
+    if (args && it.n > 1 && is_sym(it.v[0], "?")) { /* f(? c a b): one argument, the conditional */
+        n = node_list(line, col);
+        node_add(n, items_to_node(it.v, it.n, 0, 0, 1, &tl));
+    } else if (args) {
         Items a;
         memset(&a, 0, sizeof a);
         chains(it.v, it.n, &a);

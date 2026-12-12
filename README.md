@@ -63,7 +63,7 @@ The reader's rules:
 | `a + b` (spaces) | the same: an operator joins its neighbours, `f a + 1` is `(f (+ a 1))` |
 | `x = f a b` | assignment operators split the whole line: `(= x (f a b))` |
 | `+ a b` (operator first) | prefix: `(+ a b)` |
-| `f(a b)` | `(f a b)`; commas are spaces |
+| `f(a b)` | `(f a b)`; commas are spaces; `f(? c a b)` is `(f (? c a b))` |
 | `a[i]` | `([] a i)` |
 | `e:T` | `(: e T)`: a declaration or a conversion |
 | `-x`, `!x`, `~x`, `*p`, `&x` | prefix operators, written against their operand |
