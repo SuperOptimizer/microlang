@@ -79,7 +79,7 @@ Precedence, lowest first: `= += -= *= /= %= &= |= ^= <<= >>=` (right to left), `
 
 **Scripts.** A file without a `main` whose top level has statements is a script: they are `main`'s body, in
 order, and their variables are `main`'s (`name = expr` there is an assignment, not a function), unless a function
-of the file uses one; then it stays a global.
+of the file uses one; then it is a global, given its value where the statement stands (`(gl name expr)`).
 
     n = 100000
     s = mk u8 n

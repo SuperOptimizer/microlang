@@ -379,7 +379,7 @@ static Var *var_new(Var **list, u32 name, Ty *t)
 }
 
 static const char *const keywords[] = {"fn", "ext", "do", "?", "@", "^", "br", "co", "pr", "sz", "rec", "mac", "gpu", "go", "sync",
-                                       "xadd", "gm", "sh", "fm", "mk", 0};
+                                       "xadd", "gm", "sh", "fm", "mk", "gl", 0};
 
 /* in a kernel: threadIdx, blockIdx, blockDim, gridDim (x y z each), and i = blockIdx * blockDim + threadIdx */
 static const char *const specials[] = {"tx", "ty", "tz", "bx", "by", "bz", "dx", "dy", "dz", "gx", "gy", "gz", "ix", "iy", "iz", 0};
@@ -452,6 +452,7 @@ Ty *node_aty(Node *n)
 
 static Fn *instance_of(Fn *f, Ty **ts, Node *at);
 static Ty *fn_ret(Fn *f);
+static u32 decl_name(Node *n, Ty **t, Ty *dflt);
 
 static void can_assign(Node *at, Ty *to, Ty *from)
 {
@@ -994,6 +995,25 @@ static Ty *chk_list(Cx *c, Node *n)
     }
     if (strcmp(h, "..") == 0)
         ml_error(n, "a range belongs in a loop: @ i a..b");
+    if (strcmp(h, "gl") == 0 && na == 2) {
+        /* gl name expr (a script's): name is a global, of expr's type, given expr here */
+        Ty *t = 0;
+        u32 name;
+        Var *v;
+        chk(c, n->kid[2]);
+        name = decl_name(n->kid[1], &t, 0);
+        v = var_find(0, name);
+        if (!v) {
+            v = var_new(&globals, name, t ? t : declared_type(n->kid[2]));
+            v->global = 1;
+        }
+        can_assign(n->kid[2], v->ty, n->kid[2]->ty);
+        n->kid[0] = node_sym("=", n->kid[0]->line, n->kid[0]->col); /* (from now on an assignment of it) */
+        n->kid[1] = node_sym(intern_str(name), n->kid[1]->line, n->kid[1]->col);
+        n->kid[1]->var = v;
+        set(n->kid[1], v->ty, 0);
+        return set(n, v->ty, 0);
+    }
     /* ---- assignment and declarations ---- */
     if (strcmp(h, "=") == 0 && na == 2) {
         Node *l = n->kid[1], *r = n->kid[2];
@@ -1493,6 +1513,9 @@ void check_program(Node *top)
         } else
             ml_error(n, "the top level holds records (rec Name field:T ...), functions (name params = body), globals (name = constant, name:T) and ext");
     }
+    f = fn_find(intern_cstr("main")); /* (first: a script's globals are made by its statements) */
+    if (f && !f->ext && f->state == 0)
+        check_fn(f);
     for (f = fns; f; f = f->next)
         if (!f->ext && f->state == 0 && (!f->untyped || f->used))
             check_fn(f);

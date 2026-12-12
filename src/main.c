@@ -119,10 +119,10 @@ static Node *script(Node *top)
     for (k = 0; k < top->n; k++) {
         Node *n = top->kid[k], *h = n->k == N_LIST && n->n ? n->kid[0] : 0;
         Node *st = 0;
-        if (h && is_sym(h, "fn") && n->op && n->n == 4 && n->kid[2]->k == N_LIST && n->kid[2]->n == 0 &&
-            !uses_name(fns_, decl_sym(n->kid[1]))) {
-            st = node_list(n->line, n->col); /* name = expr */
-            node_add(st, node_sym("=", n->line, n->col));
+        if (h && is_sym(h, "fn") && n->op && n->n == 4 && n->kid[2]->k == N_LIST && n->kid[2]->n == 0) {
+            /* name = expr: an assignment; of a global, (gl name expr), when a function uses the name */
+            st = node_list(n->line, n->col);
+            node_add(st, node_sym(uses_name(fns_, decl_sym(n->kid[1])) ? "gl" : "=", n->line, n->col));
             node_add(st, n->kid[1]);
             node_add(st, n->kid[3]);
         } else if (h && (is_sym(h, "=") || is_sym(h, ":")) && n->n == 3 && decl_sym(is_sym(h, ":") ? n : n->kid[1])) {

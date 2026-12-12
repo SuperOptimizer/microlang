@@ -1335,6 +1335,7 @@ int gen_program(Node *top, Obj *o, int dump_ir)
 {
     u32 k;
     Fn *f;
+    Var *v;
     int kernels = 0;
     O = o;
     F = ir_func_new();
@@ -1346,6 +1347,9 @@ int gen_program(Node *top, Obj *o, int dump_ir)
         if ((is(h, "=") || is(h, ":")) && n->var)
             gen_global(n->var, is(h, "=") ? n->kid[2] : 0);
     }
+    for (v = globals; v; v = v->next)
+        if (!v->sym) /* (a script's: made by gl, given its value by main) */
+            gen_global(v, 0);
     for (f = fns; f; f = f->next)
         kernels |= f->kernel;
     if (kernels && !dump_ir)
