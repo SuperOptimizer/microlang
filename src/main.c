@@ -5,6 +5,7 @@
      ml -c prog.ml [-o x.o]  an object file
      ml -r prog.ml [args]    compile, run, exit with its status
      ml --sx prog.ml         the program as s-expressions (what the reader made of it)
+     ml --ex prog.ml         ... with its macros expanded
      ml --ir prog.ml         mcc's IR of each function, optimised
      ml -O0 / -O1 / -O2      as mcc's
 
@@ -61,7 +62,7 @@ static const char *const prelude[] = {
 
 static void usage(void)
 {
-    fprintf(stderr, "usage: ml [-c | -r | --sx | --ir] [-o out] [-O0|-O1|-O2] file.ml [args for -r]\n");
+    fprintf(stderr, "usage: ml [-c | -r | --sx | --ex | --ir] [-o out] [-O0|-O1|-O2] file.ml [args for -r]\n");
     exit(2);
 }
 
@@ -94,6 +95,8 @@ int main(int argc, char **argv)
             run_it = 1;
         else if (strcmp(a, "--sx") == 0)
             sx = 1;
+        else if (strcmp(a, "--ex") == 0)
+            sx = 2;
         else if (strcmp(a, "--ir") == 0)
             dump_ir = 1;
         else if (strcmp(a, "-o") == 0 && i + 1 < argc)
@@ -133,6 +136,8 @@ int main(int argc, char **argv)
     }
     src_name = in;
     top = ml_read((const char *)text, len);
+    if (sx == 2)
+        top = ml_expand(top);
     if (sx) {
         memset(&b, 0, sizeof b);
         for (k = 0; k < (int)top->n; k++) {
@@ -147,6 +152,7 @@ int main(int argc, char **argv)
         node_add(all, pre->kid[k]);
     for (k = 0; k < (int)top->n; k++)
         node_add(all, top->kid[k]);
+    all = ml_expand(all);
     check_program(all);
     if (!fn_find(intern_cstr("main")) && !compile_only && !dump_ir) {
         fprintf(stderr, "%s: error: no main\n", in);

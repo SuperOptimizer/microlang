@@ -69,6 +69,8 @@ void ml_error_lc(u32 line, u32 col, const char *fmt, ...);
 
 /* read.c: the surface syntax to nodes. Returns the top-level forms in a list. */
 Node *ml_read(const char *text, size_t len);
+/* macro.c: the program without its macros, each use of one replaced by what it stands for */
+Node *ml_expand(Node *top);
 /* sx.c: a node as an s-expression */
 void sx_print(Node *n, Buf *b);
 

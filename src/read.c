@@ -314,6 +314,9 @@ static Node *postfix(void)
             for (k = 0; k < g->n; k++)
                 node_add(l, g->kid[k]);
             n = l;
+        } else if (n->k == N_SYM && p + 2 < end && p[0] == '.' && p[1] == '.' && p[2] == '.') {
+            p += 3; /* name...: a macro's rest parameter */
+            n = list2("...", n, 0, line, col);
         } else if (p + 1 < end && *p == '.' && idstart((u8)p[1])) {
             p++;
             n = list2(".", n, read_ident(), line, col);
@@ -716,6 +719,31 @@ static Node *convert(Line *L, int top, Node **tail)
             Node *tl, *rhs = 0, *fn, *params;
             if (eq + 1 < L->it.n || nk)
                 rhs = eq + 1 < L->it.n ? items_to_node(L->it.v + eq + 1, L->it.n - eq - 1, kv, nk, 1, &tl) : 0;
+            if (is_sym(L->it.v[0], "mac")) { /* mac name params = template */
+                if (eq < 2)
+                    ml_error(L->it.v[0], "mac name params = template");
+                fn = node_list(L->line, L->col);
+                node_add(fn, L->it.v[0]);
+                node_add(fn, L->it.v[1]);
+                params = node_list(L->line, L->col);
+                for (j = 2; j < eq; j++)
+                    node_add(params, L->it.v[j]);
+                node_add(fn, params);
+                if (rhs)
+                    node_add(fn, rhs);
+                else if (nk == 1)
+                    node_add(fn, kv[0]);
+                else {
+                    Node *d = node_list(L->line, L->col);
+                    node_add(d, node_sym("do", L->line, L->col));
+                    for (j = 0; j < nk; j++)
+                        node_add(d, kv[j]);
+                    node_add(fn, d);
+                }
+                free(kids.v);
+                *tail = 0;
+                return fn;
+            }
             if (eq > 1 || !rhs || !const_expr(rhs)) {
                 fn = node_list(L->line, L->col);
                 node_add(fn, node_sym("fn", L->line, L->col));

@@ -28,6 +28,7 @@ mcc's optimiser, x86-64 code generator, object writer and linker take over.
     ml -r prog.ml [args]     compile, run, exit with its status
     ml -c prog.ml [-o x.o]   an object file, to link with C
     ml --sx prog.ml          the program as s-expressions
+    ml --ex prog.ml          ... with its macros expanded
     ml --ir prog.ml          mcc's IR of each function, optimised
     ml -O0 | -O1 | -O2       as mcc's
 
@@ -74,12 +75,12 @@ Precedence, lowest first: `= += -= *= /= %= &= |= ^= <<= >>=` (right to left), `
 ## The language
 
 **Top level.** `name params = body` defines a function, `name = constant` a global, `name:T` a zero global,
-`ext name:T params` declares a C function. A function's body is the rest of its line or the lines indented under
+`rec Name field:T ...` a record, `mac name params = template` a macro, `ext name:T params` declares a C function. A function's body is the rest of its line or the lines indented under
 it. Parameters are `i64` unless annotated (`p:*u8`). The return type is inferred from the returns and the last
 value, or written as `name:T params = ...`. `main` returns `i32` (0 unless `^n`).
 
 **Types.** `i8 i16 i32 i64 u8 u16 u32 u64 f32 f64`, with `i` = `i64`, `u` = `u64`, `f` = `f64`, `b` = `u8`,
-`v` = nothing. `*T` is a pointer, `[N]T` an array. Integer and float literals have no type of their own: they take
+`v` = nothing. `*T` is a pointer, `[N]T` an array, a record's name a record. Integer and float literals have no type of their own: they take
 the type of the other operand, so `x:u8 + 1` is a `u8` (`i64` / `f64` when nothing else decides). Comparisons give
 `i32`. Narrow integers wrap. `e:T` converts. Pointers convert to and from integers and other pointers without
 ceremony.
@@ -103,6 +104,30 @@ ceremony.
 | `&& \|\| !` | short-circuit logic |
 
 A bare name of a zero-parameter function is a call (`hi` is `hi()`), as are `br`, `co`, `^`, `pr`.
+
+**Records.** `rec V x:f y:f` lays out fields as C would. `V(1 2)` makes one (fields left out are 0), `v.x`
+reads and writes a field, through a pointer too (`p.x` for `p:*V`), `w = v` copies. Records are passed by
+address (the callee copies) and returned through a hidden first argument, so they do not cross into C by value.
+`pr` prints one as `{1 2}`.
+
+    rec N v:i next:*N
+    push l:*N v =
+      n:*N = malloc sz(N)
+      n.v = v
+      n.next = l
+      n
+
+**Macros.** `mac name params = template` rewrites s-expressions before anything is checked; `ml --ex` shows the
+program after it. Arguments are substituted as they are (as in C, one used twice is evaluated twice). The last
+parameter may be `rest...`, which takes the remaining arguments and is spliced into the list where `rest` stands.
+Names in the template that end in `_` are new at each expansion, so temporaries do not collide.
+
+    mac swap a b =
+      t_ = a
+      a = b
+      b = t_
+    mac unless c body... = ? !c (do body)
+    mac each i n body... = @ i 0..n body
 
 **C.** `ext` declares any C function; `printf puts putchar getchar malloc calloc realloc free memcpy memset memcmp
 strlen strcmp atoi atol exit abs sqrt sin cos exp log pow fabs floor` are already declared, and a program's own
@@ -129,19 +154,19 @@ More are in `tests/`.
 
 ## How it is put together
 
-    source -> reader (src/read.c) -> s-expressions -> checker (src/check.c) -> typed nodes
+    source -> reader (src/read.c) -> s-expressions -> macros (src/macro.c) -> checker (src/check.c) -> typed nodes
            -> generator (src/gen.c) -> mcc SSA IR -> mcc: opt_run, x64_gen, elf_write_obj -> mcc links
 
 | File | Role |
 | --- | --- |
 | `src/read.c` | the surface syntax: indentation, infix chains, terms, to nodes |
 | `src/sx.c` | nodes, diagnostics, the canonical s-expression printer |
+| `src/macro.c` | macros: templates substituted, rest arguments spliced, names of their own |
 | `src/check.c` | types, names, declarations by assignment, inference of return types (recursion included) |
 | `src/gen.c` | IR: every variable a stack slot (mcc promotes them to SSA), control flow, calls, globals |
 | `src/main.c` | the driver, the C prelude, the few option globals of mcc's driver |
 
 ## Not there yet
 
-Records, functions as values, closures, macros (the reader already produces the s-expressions they would
-transform), generics, slices, modules, GPU kernels through mcc's PTX back end, arm64 targets, and debug
+Functions as values, closures, macros that run code at compile time, generics, slices, modules, GPU kernels through mcc's PTX back end, arm64 targets, and debug
 information.
