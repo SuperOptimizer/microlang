@@ -796,8 +796,14 @@ static u32 gen_list(Node *n)
     }
     if (is(h, "xadd") && na == 2)
         return gen_xadd(n);
-    if (is(h, "gm") && na == 1)
+    if (is(h, "gm") && (na == 1 || na == 2))
         return gen_gm(n);
+    if (is(h, "mk") && na == 2) { /* calloc(n, sz(T)), as a []T of n */
+        u32 a[2], cnt = conv(gen(n->kid[2]), n->kid[2]->ty, t_i64);
+        a[0] = cnt;
+        a[1] = ir_const(F, IT_I64, ty_size(n->ty->b));
+        return mk_slice(n->ty, ir_call(F, IT_I64, ir_addr(F, fn_sym(libc_fn("calloc")), 0), a, 2, 0xffffffffU, 0), cnt);
+    }
     if (is(h, "sh"))
         return 0;
     if (is(h, "fm"))
@@ -1032,7 +1038,10 @@ static u32 gen_gm(Node *n)
 {
     u32 p = ir_slot_addr(F, ir_new_slot(F, 8, 8), 0), a[3];
     a[0] = p;
-    a[1] = conv(gen(n->kid[1]), n->kid[1]->ty, t_u64);
+    if (n->n == 3) /* gm T n */
+        a[1] = ir_ins(F, OP_MUL, IT_I64, conv(gen(n->kid[2]), n->kid[2]->ty, t_u64), ir_const(F, IT_I64, ty_size(n->ty->b)));
+    else
+        a[1] = conv(gen(n->kid[1]), n->kid[1]->ty, t_u64);
     a[2] = ir_const(F, IT_I32, 1);
     ir_call(F, IT_I32, ir_addr(F, csym("cudaMallocManaged"), 0), a, 3, 0xffffffffU, 0);
     gpu_used = 1;
@@ -1277,7 +1286,7 @@ static void gen_device(void)
         }
     dev_gen = 0;
     for (f = fns; f; f = f->next)
-        if (f->kernel) {
+        if (f->kernel && f->state == 2) {
             ptx_fn(f->sym, 1);
             ir_func_reset(F);
             F->cur = ir_new_block(F);

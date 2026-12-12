@@ -82,7 +82,7 @@ order, and their variables are `main`'s (`name = expr` there is an assignment, n
 of the file uses one; then it stays a global.
 
     n = 100000
-    s:*u8 = calloc n 1
+    s = mk u8 n
     c = 0
     @ i 2..n
       ? s[i]: co
@@ -90,7 +90,7 @@ of the file uses one; then it stays a global.
       @ j i*i..n..i: s[j] = 1
     pr c
 
-On the same programs ml takes about 0.4 of C's tokens and 0.75 of Python's (`bench/tokens`).
+On the same programs ml takes about 0.4 of C's tokens and 0.74 of Python's (`bench/tokens`).
 
 **Top level.** `name params = body` defines a function, `name = constant` a global, `name:T` a zero global,
 `rec Name field:T ...` a record, `mac name params = template` a macro, `use name` (or `use "path"`) the
@@ -121,6 +121,7 @@ ceremony.
 | `^e`, `^` | return |
 | `pr a b ...` | print, space-separated, newline; a format from the types (`%s` for `*u8`) |
 | `fm a b ...` | what `pr` would print (no newline), as a new `[]u8` |
+| `mk T n` | a new `[]T` of n, cleared (calloc) |
 | `sz(T)`, `sz(e)` | size in bytes, of a type or of an expression's type (e not evaluated) |
 | `do a b ...` | sequence; its value is the last |
 | `*p`, `&x`, `p[i]`, `p+n`, `p-q` | memory, scaled as in C |
@@ -186,7 +187,8 @@ program. `go k grid block args...` launches `grid` blocks of `block` threads; ei
 `dx dy dz` and `gx gy gz` are CUDA's threadIdx, blockIdx, blockDim and gridDim, and `ix iy iz` the thread's
 place in the whole grid (`bx*dx+tx`). `sh s:[256]f32` is memory shared by the block, `sync` waits for the
 block's threads (on the host: for the device), `xadd p v` adds atomically (integers and floats) and gives what was
-there, on host or device. `gm n` is n bytes, cleared, that host and device share. Ordinary functions called from a kernel are
+there, on host or device. `gm T n` is a `*T` to n of them, cleared, that host and device share (`gm n`: n bytes). A kernel's untyped
+parameters take the types of each launch's arguments, as a generic function's do (an array is its address). Ordinary functions called from a kernel are
 compiled for the device too.
 
     gpu red p:*f32 n:i32 out:*f32 =

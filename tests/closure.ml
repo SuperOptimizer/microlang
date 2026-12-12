@@ -6,7 +6,7 @@ count p n f =
   c = 0
   @ i 0..n: ? f(p[i]): c += 1
   c
-mk n = n+1
+next n = n+1
 main =
   a:[6]i
   @ i 0..6: a[i] = i*i

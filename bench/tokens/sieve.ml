@@ -1,5 +1,5 @@
 n = 100000
-s:*u8 = calloc n 1
+s = mk u8 n
 c = 0
 @ i 2..n
   ? s[i]: co

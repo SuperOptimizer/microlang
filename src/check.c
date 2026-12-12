@@ -379,7 +379,7 @@ static Var *var_new(Var **list, u32 name, Ty *t)
 }
 
 static const char *const keywords[] = {"fn", "ext", "do", "?", "@", "^", "br", "co", "pr", "sz", "rec", "mac", "gpu", "go", "sync",
-                                       "xadd", "gm", "sh", "fm", 0};
+                                       "xadd", "gm", "sh", "fm", "mk", 0};
 
 /* in a kernel: threadIdx, blockIdx, blockDim, gridDim (x y z each), and i = blockIdx * blockDim + threadIdx */
 static const char *const specials[] = {"tx", "ty", "tz", "bx", "by", "bz", "dx", "dy", "dz", "gx", "gy", "gz", "ix", "iy", "iz", 0};
@@ -590,6 +590,7 @@ static Fn *instance_of(Fn *f, Ty **ts, Node *at)
     g->ret = f->ret_said ? f->ret : 0;
     g->ret_said = f->ret_said;
     g->lambda = f->lambda;
+    g->kernel = f->kernel;
     g->outer = f->outer;
     g->of = f;
     declare_params(g, d->kid[2], 0, 0);
@@ -607,24 +608,31 @@ static Fn *instance_of(Fn *f, Ty **ts, Node *at)
 
 /* ... for the arguments of the call n: an untyped parameter takes its argument's type (an untyped number: i64 or
    f64; an array: a slice of all of it) */
-static Fn *instance(Fn *f, Node *n)
+static Fn *instance_args(Fn *f, Node **args, Node *at)
 {
     Ty *ts[64];
     u32 k;
     if (f->nparams > 64)
-        ml_error(n, "a generic function of more than 64 parameters");
+        ml_error(at, "a generic function of more than 64 parameters");
     for (k = 0; k < f->nparams; k++) {
-        Node *a = n->kid[k + 1];
+        Node *a = args[k];
         ts[k] = f->pty[k];
         if (f->untyped >> k & 1) {
             ts[k] = a->lit ? (a->ty->k == K_FLT ? t_f64 : t_i64) : a->ty;
-            if (node_aty(a)->k == K_ARR) /* an array: a slice of all of it, its length with it */
-                ts[k] = ty_slice(node_aty(a)->b);
+            if (node_aty(a)->k == K_ARR) /* an array: a slice of all of it, its length with it (a kernel: its address) */
+                ts[k] = f->kernel ? ty_ptr(node_aty(a)->b) : ty_slice(node_aty(a)->b);
             if (ts[k]->k == K_VOID)
                 ml_error(a, "this has no value");
+            if (f->kernel && ts[k]->k == K_REC)
+                ml_error(a, "a kernel takes numbers and pointers, not %s", tyname(ts[k]));
         }
     }
-    return instance_of(f, ts, n);
+    return instance_of(f, ts, at);
+}
+
+static Fn *instance(Fn *f, Node *n)
+{
+    return instance_args(f, n->kid + 1, n);
 }
 
 static Ty *chk_call(Cx *c, Node *n)
@@ -883,10 +891,16 @@ static Ty *chk_list(Cx *c, Node *n)
             ml_error(n, "go kernel grid block args...");
         if (c->fn && c->fn->kernel)
             ml_error(n, "a kernel launches no kernels");
-        n->kid[1]->fn = f;
-        set(n->kid[1], t_void, 0);
         if (na - 3 != f->nparams)
             ml_error(n, "'%s' takes %lu arguments, not %lu", intern_str(f->name), (unsigned long)f->nparams, (unsigned long)(na - 3));
+        for (k = 4; k < n->n; k++)
+            chk(c, n->kid[k]);
+        if (f->untyped) /* a generic kernel: its copy for these arguments */
+            f = instance_args(f, n->kid + 4, n);
+        else
+            f->used = 1;
+        n->kid[1]->fn = f;
+        set(n->kid[1], t_void, 0);
         for (k = 2; k < n->n; k++) {
             if (k < 4 && is_dims(c, n->kid[k])) {
                 /* (x y) or (x y z): a launch shape of two or three dimensions */
@@ -902,10 +916,10 @@ static Ty *chk_list(Cx *c, Node *n)
                 set(d, t_void, 0);
                 continue;
             }
-            chk(c, n->kid[k]);
-            if (k < 4)
+            if (k < 4) {
+                chk(c, n->kid[k]);
                 need_int(n->kid[k]);
-            else
+            } else
                 can_assign(n->kid[k], f->pty[k - 4], n->kid[k]->ty);
         }
         return set(n, t_void, 0);
@@ -942,6 +956,15 @@ static Ty *chk_list(Cx *c, Node *n)
         set(x, t, 0);
         set(d, t_void, 0);
         return set(n, t_void, 0);
+    }
+    if ((strcmp(h, "mk") == 0 || strcmp(h, "gm") == 0) && na == 2 && is_type(n->kid[1])) {
+        /* mk T n: a new []T of n, cleared (calloc); gm T n: a *T to n of them the host and the device share */
+        Ty *t = ml_type(n->kid[1]);
+        if (t->k == K_VOID)
+            ml_error(n->kid[1], "%s of v", h);
+        chk(c, n->kid[2]);
+        need_int(n->kid[2]);
+        return set(n, h[0] == 'm' ? ty_slice(t) : ty_ptr(t), 0);
     }
     if (strcmp(h, "gm") == 0 && na == 1) {
         /* gm n: n bytes the host and the device share (cudaMallocManaged) */
@@ -1412,8 +1435,7 @@ void check_program(Node *top)
             f->ret = rt;
             f->ret_said = rt != 0;
             declare_params(f, n->kid[2], 0, 0);
-            if (h[0] == 'f')
-                for (j = 0; j < f->nparams && j < 64; j++)
+            for (j = 0; j < f->nparams && j < 64; j++)
                     if (n->kid[2]->kid[j]->k == N_SYM)
                         f->untyped |= (u64)1 << j;
             if (f->variadic)
