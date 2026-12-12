@@ -1001,7 +1001,7 @@ static u32 gen(Node *n)
 
 static u64 sz_of(Node *n)
 {
-    return ty_size(ml_type(n->kid[1]));
+    return ty_size(is_type(n->kid[1]) ? ml_type(n->kid[1]) : node_aty(n->kid[1]));
 }
 
 /* a constant: integer bits or a double, for a global's initial value */

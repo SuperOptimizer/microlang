@@ -41,6 +41,8 @@ Ty *rec_find(u32 name);
 int ty_isnum(Ty *t); /* integer or float */
 int ty_isint(Ty *t); /* K_INT or K_UINT */
 void ty_str(Ty *t, Buf *b);
+int is_type(struct Node *n);
+int is_type(struct Node *n); /* n is written as a type */
 Ty *ml_type(struct Node *n); /* a type as written: i32, (* u8), ([] 10 f) */
 Ty *ty_unify(Ty *a, int la, Ty *b, int lb); /* where two values meet; la, lb: untyped numbers */
 

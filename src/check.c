@@ -206,6 +206,27 @@ static const char *tyname(Ty *t)
     return out[k];
 }
 
+/* whether n is written as a type (and not an expression) */
+int is_type(Node *n)
+{
+    static const char *const names[] = {"i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64", "i", "u", "f",
+                                        "v", "b", 0};
+    int k;
+    if (n->k == N_SYM) {
+        for (k = 0; names[k]; k++)
+            if (is_sym(n, names[k]))
+                return 1;
+        return rec_find(n->sym) != 0;
+    }
+    if (n->k != N_LIST || n->n < 2 || n->kid[0]->k != N_SYM)
+        return 0;
+    if (is_sym(n->kid[0], "*") && n->n == 2)
+        return is_type(n->kid[1]);
+    if (is_sym(n->kid[0], "[]"))
+        return n->n == 2 ? is_type(n->kid[1]) : n->n == 3 && n->kid[1]->k == N_INT && is_type(n->kid[2]);
+    return is_sym(n->kid[0], "fn") && n->n == 3 && n->kid[1]->k == N_LIST && is_type(n->kid[2]);
+}
+
 Ty *ml_type(Node *n)
 {
     static const struct { const char *s; Ty **t; } names[] = {
@@ -787,7 +808,16 @@ static Ty *chk_list(Cx *c, Node *n)
         return set(n, t_void, 0);
     }
     if (strcmp(h, "sz") == 0 && na == 1) {
-        ml_type(n->kid[1]);
+        /* sz(T), or sz(e): the bytes of e's type (e is not evaluated) */
+        if (is_type(n->kid[1]))
+            ml_type(n->kid[1]);
+        else {
+            Ty *t;
+            chk(c, n->kid[1]);
+            t = node_aty(n->kid[1]);
+            if (t->k == K_VOID)
+                ml_error(n, "sz of nothing");
+        }
         return set(n, t_i64, 1);
     }
     if (strcmp(h, "fn") == 0 && na >= 2 && n->kid[1]->k == N_LIST) {

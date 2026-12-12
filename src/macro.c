@@ -131,7 +131,7 @@ static Node *expand(Node *n, u32 depth)
     if (h && (m = mac_find(n->kid[0]->sym)) != 0)
         return apply(m, n, n->kid + 1, n->n - 1, depth);
     /* not into names, parameters, types and fields */
-    if (h && (strcmp(h, "rec") == 0 || strcmp(h, "ext") == 0 || strcmp(h, "sz") == 0))
+    if (h && (strcmp(h, "rec") == 0 || strcmp(h, "ext") == 0))
         return n;
     if (h && strcmp(h, "gpu") == 0)
         from = 3;

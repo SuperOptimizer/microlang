@@ -49,3 +49,31 @@ mac sw a b =
   t_ = a
   a = b
   b = t_
+# growing: push &s v, for a slice s (start with s:[]T); its room is its length rounded up to a power of two
+push p v =
+  n = p.n
+  ? n & (n-1) == 0: p.p = realloc p.p (? n n*2 1)*sz(p.p[0])
+  p.p[n] = v
+  p.n = n+1
+pop p =
+  p.n -= 1
+  p.p[p.n]
+# reading: rdi, rdf a number from stdin (0 at its end, and eof is then 1); rdl a line, a new []u8 without its \n
+ext scanf:i32 f:*u8 ...
+eof = 0
+rdi =
+  x = 0
+  ? scanf("%ld" &x) != 1: eof = 1
+  x
+rdf =
+  x = 0.0
+  ? scanf("%lf" &x) != 1: eof = 1
+  x
+rdl =
+  s:[]u8
+  c = getchar
+  @ c != 10 && c != -1
+    push &s c:u8
+    c = getchar
+  ? c == -1 && s.n == 0: eof = 1
+  s
