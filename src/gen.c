@@ -1229,6 +1229,30 @@ static void gen_device(void)
     inline_reset(); /* (the host's code is its own: none of the device's bodies go in line there) */
 }
 
+static void gen_in_order(Fn *f, int dump_ir);
+
+static void gen_callees(Node *n, int dump_ir)
+{
+    u32 k;
+    if (n->fn)
+        gen_in_order(n->fn, dump_ir);
+    if (n->k == N_LIST)
+        for (k = 0; k < n->n; k++)
+            gen_callees(n->kid[k], dump_ir);
+}
+
+static void gen_in_order(Fn *f, int dump_ir)
+{
+    Fn *g;
+    if (f->ext || f->kernel || f->state != 2 || f->sym_done) /* (a generic function's own copy is made only if it is used) */
+        return;
+    f->sym_done = 1;
+    gen_callees(f->def, dump_ir);
+    for (g = f->inst; g; g = g->inst_next) /* (a lambda's copies: called through its value) */
+        gen_in_order(g, dump_ir);
+    gen_fn(f, dump_ir);
+}
+
 int gen_program(Node *top, Obj *o, int dump_ir)
 {
     u32 k;
@@ -1248,8 +1272,8 @@ int gen_program(Node *top, Obj *o, int dump_ir)
         kernels |= f->kernel;
     if (kernels && !dump_ir)
         gen_device();
+    /* callees before their callers, so that mcc can put them in line (it inlines what it has already compiled) */
     for (f = fns; f; f = f->next)
-        if (!f->ext && !f->kernel && f->state == 2) /* (a generic function's own copy is made only if it is used) */
-            gen_fn(f, dump_ir);
+        gen_in_order(f, dump_ir);
     return kernels || gpu_used;
 }

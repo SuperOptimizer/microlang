@@ -124,6 +124,7 @@ struct Fn {
     Fn *of;      /* a copy of a generic function or lambda: the one it was made from */
     Var **capv;  /* a lambda (the one written): the variables around it its copies use, in the order of its env */
     u32 ncapv;
+    u8 sym_done; /* generator: its code is made, or being made */
     u32 sym;     /* object symbol */
     Fn *next;
 };
