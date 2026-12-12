@@ -188,7 +188,7 @@ argument mapped. An array takes part as `a[]` (`a + 1` of an array is still an a
 **Maps.** `[K]V` maps keys `K` (a number, a pointer or a slice) to values `V`; a variable of one starts empty.
 `d[k]` is k's value as a place (`d[k] += 1`), made, zeroed, when k is not there. A new name's first `d[k] = v` or `d[k] += v`
 makes `d` a map of k's type to v's (a string: `[]u8`), empty where the function begins: `@ w sp(rda): c[w] += 1`.
-Made so in a lambda, it is the function's around it; at a script's top level, used by a function, a global
+`push &d[k] x` makes a map of slices (adjacency lists: `@ e es: push &g[e[0]] e[1]`). Made so in a lambda, it is the function's around it; at a script's top level, used by a function, a global
 (`(gd d)` says so in the s-expressions). `d.n` is how many keys there are;
 `@ e d` visits the entries (copies; `e.k`, `e.v`) in no set order; `pr` prints `{k:v k:v}`. With std:
 `has d k` asks without making k, `dl &d k` takes it out, `top d` is the entry of greatest value. A map is a hash

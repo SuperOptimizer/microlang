@@ -1,6 +1,5 @@
 # adjacency lists: a map of slices; topological order by Kahn
 es = [[1 2] [1 3] [2 4] [3 4] [4 5] [0 1]]
-g:[i][]i
 @ e es
   push &g[e[0]] e[1]
   ind[e[1]] += 1

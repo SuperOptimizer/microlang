@@ -1609,6 +1609,22 @@ static Ty *chk_list(Cx *c, Node *n)
         made_var(c, n->kid[1]->kid[1]->sym,
                  ty_slice(node_aty(x)->k == K_ARR ? ty_slice(node_aty(x)->b) : x->lit ? declared_type(x) : x->ty));
     }
+    if (strcmp(h, "push") == 0 && na == 2 && head(n->kid[1]) && strcmp(head(n->kid[1]), "&") == 0 && n->kid[1]->n == 2 &&
+        head(n->kid[1]->kid[1]) && strcmp(head(n->kid[1]->kid[1]), "[]") == 0 && n->kid[1]->kid[1]->n == 3) {
+        /* push &d[k] x, d a new name: d is made a map of k's type to []T, T x's type */
+        Node *l = n->kid[1]->kid[1], *d = l->kid[1], *key = l->kid[2], *x = n->kid[2];
+        if (d->k == N_SYM && !lookup(c->fn, d->sym) && !fn_find(d->sym) && !is_keyword(d->sym) &&
+            !(head(key) && strcmp(head(key), "..") == 0)) {
+            Ty *kt, *xt;
+            chk(c, key);
+            chk(c, x);
+            need_value(key);
+            need_value(x);
+            kt = node_aty(key)->k == K_ARR ? ty_slice(node_aty(key)->b) : key->lit ? declared_type(key) : key->ty;
+            xt = node_aty(x)->k == K_ARR ? ty_slice(node_aty(x)->b) : x->lit ? declared_type(x) : x->ty;
+            made_var(c, d->sym, ty_map(kt, ty_slice(xt)));
+        }
+    }
     if (ew_fn(c, n) && ew_of(c, n)) /* f of each element */
         return elementwise(c, n, h, 0);
     return chk_call(c, n);

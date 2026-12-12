@@ -163,6 +163,10 @@ static void made_here(Node *body, Node *n, Node *fns_)
     if (n->n == 3 && strcmp(h, "push") == 0 && n->kid[1]->k == N_LIST && n->kid[1]->n == 2 && is_sym(n->kid[1]->kid[0], "&") &&
         n->kid[1]->kid[1]->k == N_SYM)
         d = n->kid[1]->kid[1]->sym;
+    if (n->n == 3 && strcmp(h, "push") == 0 && n->kid[1]->k == N_LIST && n->kid[1]->n == 2 && is_sym(n->kid[1]->kid[0], "&") &&
+        n->kid[1]->kid[1]->k == N_LIST && n->kid[1]->kid[1]->n == 3 && is_sym(n->kid[1]->kid[1]->kid[0], "[]") &&
+        n->kid[1]->kid[1]->kid[1]->k == N_SYM)
+        d = n->kid[1]->kid[1]->kid[1]->sym;
     if (d && uses_name(fns_, d)) {
         for (k = 0; k < ngd && gd_seen[k] != d; k++)
             ;
