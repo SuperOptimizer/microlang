@@ -77,3 +77,13 @@ rdl =
     c = getchar
   ? c == -1 && s.n == 0: eof = 1
   s
+# text is []u8 (fm a b ... makes one, as pr would print it): cs a C string as a slice; eq and cat of any slices
+cs p = p[0..strlen(p)]
+eq a b = a.n == b.n && memcmp(a.p b.p a.n*sz(a[0])) == 0
+cat a b =
+  s = a
+  s.p = malloc (a.n+b.n)*sz(a[0])
+  memcpy s.p a.p a.n*sz(a[0])
+  memcpy s.p+a.n b.p b.n*sz(b[0])
+  s.n = a.n+b.n
+  s

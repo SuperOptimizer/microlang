@@ -105,6 +105,7 @@ ceremony.
 | `br`, `co` | break, continue |
 | `^e`, `^` | return |
 | `pr a b ...` | print, space-separated, newline; a format from the types (`%s` for `*u8`) |
+| `fm a b ...` | what `pr` would print (no newline), as a new `[]u8` |
 | `sz(T)`, `sz(e)` | size in bytes, of a type or of an expression's type (e not evaluated) |
 | `do a b ...` | sequence; its value is the last |
 | `*p`, `&x`, `p[i]`, `p+n`, `p-q` | memory, scaled as in C |
@@ -191,7 +192,8 @@ compiled for the device too.
 `mn`, `mx`, `cnt s f`, `any s f`, `all s f`, `find s v` (an index or -1), `fill s v`, `iota`, `rev`, `sort`, and the
 macro `sw a b`. They take slices; an array given to an untyped parameter is a slice of all of it. `push &s v` and
 `pop(&s)` grow and shrink a slice (start with `s:[]T`; it is realloc'd at powers of two). `rdi`, `rdf` read a
-number from stdin, `rdl` a line as a new `[]u8`; `eof` is 1 once input ran out.
+number from stdin, `rdl` a line as a new `[]u8`; `eof` is 1 once input ran out. Text is `[]u8`: `cs p` makes
+one of a C string, `eq a b` and `cat a b` compare and join any two slices.
 
     use std
     main =

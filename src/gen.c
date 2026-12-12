@@ -580,6 +580,50 @@ static void gen_pr(Node *n)
     free(args);
 }
 
+/* fm a b c: what pr a b c prints (without its newline), as a new []u8: snprintf twice, to measure, then to write */
+static u32 gen_fm(Node *n)
+{
+    Buf fmt;
+    u32 cap = 16, *args = (u32 *)xmalloc(cap * sizeof(u32)), k, na = 3, len, p;
+    Node sn;
+    memset(&fmt, 0, sizeof fmt);
+    for (k = 1; k < n->n; k++) {
+        Node *a = n->kid[k];
+        u32 v = gen(a);
+        if (k > 1)
+            buf_u8(&fmt, ' ');
+        if (a->ty->slice) { /* []u8 */
+            buf_put(&fmt, "%.*s", 4);
+            if (na + 2 >= cap) {
+                cap *= 2;
+                args = (u32 *)xrealloc(args, cap * sizeof(u32));
+            }
+            args[na++] = ir_ins(F, OP_TRUNC, IT_I32, ir_load(F, IT_I64, M_64, ir_ins(F, OP_ADD, IT_I64, v, ir_const(F, IT_I64, 8))), 0);
+            args[na++] = ir_load(F, IT_I64, M_64, v);
+            continue;
+        }
+        pr_val(&fmt, &args, &na, &cap, v, decay(a->ty), a->lit);
+    }
+    buf_u8(&fmt, 0);
+    memset(&sn, 0, sizeof sn);
+    sn.s = (char *)fmt.p;
+    sn.n = (u32)fmt.len - 1;
+    args[0] = ir_const(F, IT_I64, 0);
+    args[1] = ir_const(F, IT_I64, 0);
+    args[2] = ir_addr(F, str_sym(&sn), 0);
+    len = ir_ins(F, OP_SEXT32, IT_I64, ir_call(F, IT_I32, ir_addr(F, csym("snprintf"), 0), args, na, 3, 0), 0);
+    {
+        u32 one = ir_ins(F, OP_ADD, IT_I64, len, ir_const(F, IT_I64, 1));
+        p = ir_call(F, IT_I64, ir_addr(F, fn_sym(libc_fn("malloc")), 0), &one, 1, 0xffffffffU, 0);
+        args[0] = p;
+        args[1] = one;
+    }
+    ir_call(F, IT_I32, ir_addr(F, csym("snprintf"), 0), args, na, 3, 0);
+    buf_free(&fmt);
+    free(args);
+    return mk_slice(n->ty, p, len);
+}
+
 static u32 gen_call(Node *n)
 {
     Fn *f = n->fn;
@@ -733,6 +777,8 @@ static u32 gen_list(Node *n)
         return gen_gm(n);
     if (is(h, "sh"))
         return 0;
+    if (is(h, "fm"))
+        return gen_fm(n);
     if (is(h, ":") && na == 2) {
         if (n->var) { /* x:T declares x, zero */
             clear(var_addr(n->var), n->var->ty);

@@ -379,7 +379,7 @@ static Var *var_new(Var **list, u32 name, Ty *t)
 }
 
 static const char *const keywords[] = {"fn", "ext", "do", "?", "@", "^", "br", "co", "pr", "sz", "rec", "mac", "gpu", "go", "sync",
-                                       "xadd", "gm", "sh", 0};
+                                       "xadd", "gm", "sh", "fm", 0};
 
 /* in a kernel: threadIdx, blockIdx, blockDim, gridDim (x y z each), and i = blockIdx * blockDim + threadIdx */
 static const char *const specials[] = {"tx", "ty", "tz", "bx", "by", "bz", "dx", "dy", "dz", "gx", "gy", "gz", "ix", "iy", "iz", 0};
@@ -799,6 +799,19 @@ static Ty *chk_list(Cx *c, Node *n)
         if (!c->loop)
             ml_error(n, "'%s' outside a loop", h);
         return set(n, t_void, 0);
+    }
+    if (strcmp(h, "fm") == 0) {
+        /* fm a b c: the text pr would print (no newline), a new []u8 (malloc'd) */
+        for (k = 1; k < n->n; k++) {
+            Ty *t;
+            chk(c, n->kid[k]);
+            need_value(n->kid[k]);
+            t = node_aty(n->kid[k]);
+            if ((t->slice && t->b != t_u8 && t->b != t_i8) || (t->k == K_ARR && t->b != t_u8 && t->b != t_i8) ||
+                (t->k == K_REC && !t->slice))
+                ml_error(n->kid[k], "fm takes numbers, pointers and text, not %s", tyname(t));
+        }
+        return set(n, ty_slice(t_u8), 0);
     }
     if (strcmp(h, "pr") == 0) {
         for (k = 1; k < n->n; k++) {
