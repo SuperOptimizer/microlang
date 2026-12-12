@@ -28,3 +28,5 @@ abstraction, with Python-like surface syntax over s-expressions.
   dw_type gives each variable a C type of mcc's (type_init is called for it in main.c); run.sh checks with gdb.
 - `as T "tmpl" ops...` (inline asm): gen.c gen_asm makes an AsmStmt (asm_new; dev for kernels, PTX letters as cls)
   and an IF_ASM call; main.c brackets generation with gas_begin/gas_end (mcc's assembler takes the host's text).
+- Loops (gen_loop, gen_each) are rotated (test before the body and again at the latch), the shape mcc's vectoriser
+  wants. `MLFLAGS=-O0 sh tests/run.sh` runs the suite unoptimised.

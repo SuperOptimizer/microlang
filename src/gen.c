@@ -362,7 +362,7 @@ static u32 gen_if(Node *n)
 static void gen_each(Node *n)
 {
     u32 sb = brk_blk, sc = cont_blk, k;
-    u32 headb = ir_new_block(F), body = ir_new_block(F), step = ir_new_block(F), exit_ = ir_new_block(F);
+    u32 body = ir_new_block(F), step = ir_new_block(F), exit_ = ir_new_block(F);
     Node *s = n->kid[2];
     Var *xv = n->kid[1]->var;
     Ty *st = node_aty(s), *et = st->b;
@@ -374,11 +374,9 @@ static void gen_each(Node *n)
         store(ir_slot_addr(F, ns, 0), t_i64, ir_const(F, IT_I64, st->n));
     store(ir_slot_addr(F, ps, 0), t_i64, a);
     store(ir_slot_addr(F, is_, 0), t_i64, ir_const(F, IT_I64, 0));
-    ir_jmp(F, headb);
-    F->cur = headb;
+    ir_br(F, ir_ins(F, OP_SLT, IT_I32, ir_const(F, IT_I64, 0), load(ir_slot_addr(F, ns, 0), t_i64)), body, exit_);
+    F->cur = body; /* (rotated, as gen_loop's) */
     i = load(ir_slot_addr(F, is_, 0), t_i64);
-    ir_br(F, ir_ins(F, OP_SLT, IT_I32, i, load(ir_slot_addr(F, ns, 0), t_i64)), body, exit_);
-    F->cur = body;
     p = ir_ins(F, OP_ADD, IT_I64, load(ir_slot_addr(F, ps, 0), t_i64),
                ir_ins(F, OP_MUL, IT_I64, i, ir_const(F, IT_I64, ty_size(et))));
     store(var_addr(xv), xv->ty, conv(load(p, et), et, xv->ty));
@@ -388,17 +386,37 @@ static void gen_each(Node *n)
         gen(n->kid[k]);
     ir_jmp(F, step);
     F->cur = step;
-    store(ir_slot_addr(F, is_, 0), t_i64, ir_ins(F, OP_ADD, IT_I64, load(ir_slot_addr(F, is_, 0), t_i64), ir_const(F, IT_I64, 1)));
-    ir_jmp(F, headb);
+    i = ir_ins(F, OP_ADD, IT_I64, load(ir_slot_addr(F, is_, 0), t_i64), ir_const(F, IT_I64, 1));
+    store(ir_slot_addr(F, is_, 0), t_i64, i);
+    ir_br(F, ir_ins(F, OP_SLT, IT_I32, i, load(ir_slot_addr(F, ns, 0), t_i64)), body, exit_);
     F->cur = exit_;
     brk_blk = sb;
     cont_blk = sc;
 }
 
+/* a loop's test, to body or exit_ */
+static void loop_test(Node *n, int is_for, Var *iv, Ty *it, u32 end_slot, u32 step_slot, u32 body, u32 exit_)
+{
+    if (is_for) {
+        u32 i = load(var_addr(iv), it), e = load(ir_slot_addr(F, end_slot, 0), it);
+        u32 cond = ir_ins(F, it->k == K_INT ? OP_SLT : OP_ULT, IT_I32, i, e);
+        if (step_slot && it->k == K_INT) { /* a step below 0 counts down: while i > b */
+            u32 s = load(ir_slot_addr(F, step_slot, 0), it), up = ir_ins(F, OP_SGT, IT_I32, s, zero(it));
+            u32 down = ir_ins(F, OP_SGT, IT_I32, i, e);
+            cond = ir_ins(F, OP_OR, IT_I32, ir_ins(F, OP_AND, IT_I32, up, cond),
+                          ir_ins(F, OP_AND, IT_I32, ir_ins(F, OP_XOR, IT_I32, up, ir_const(F, IT_I32, 1)), down));
+        }
+        ir_br(F, cond, body, exit_);
+    } else
+        ir_br(F, truth(gen(n->kid[1]), n->kid[1]->ty), body, exit_);
+}
+
+/* @ c body, @ i a..b body: rotated, as mcc's parser makes loops (its vectoriser looks for them so): the test once
+   before the body, then again at the bottom (after the step), back to the body */
 static void gen_loop(Node *n)
 {
     u32 sb = brk_blk, sc = cont_blk, k, body_from;
-    u32 headb = ir_new_block(F), body = ir_new_block(F), step = 0, exit_ = ir_new_block(F);
+    u32 body = ir_new_block(F), latch = ir_new_block(F), exit_ = ir_new_block(F);
     u32 end_slot = 0;
     Var *iv = 0;
     Ty *it = 0;
@@ -415,36 +433,21 @@ static void gen_loop(Node *n)
             step_slot = new_slot(it);
             store(ir_slot_addr(F, step_slot, 0), it, conv(gen(r->kid[3]), r->kid[3]->ty, it));
         }
-        step = ir_new_block(F);
         body_from = 3;
     } else
         body_from = 2;
-    ir_jmp(F, headb);
-    F->cur = headb;
-    if (is_for) {
-        u32 i = load(var_addr(iv), it), e = load(ir_slot_addr(F, end_slot, 0), it);
-        u32 cond = ir_ins(F, it->k == K_INT ? OP_SLT : OP_ULT, IT_I32, i, e);
-        if (step_slot && it->k == K_INT) { /* a step below 0 counts down: while i > b */
-            u32 s = load(ir_slot_addr(F, step_slot, 0), it), up = ir_ins(F, OP_SGT, IT_I32, s, zero(it));
-            u32 down = ir_ins(F, OP_SGT, IT_I32, i, e);
-            cond = ir_ins(F, OP_OR, IT_I32, ir_ins(F, OP_AND, IT_I32, up, cond),
-                          ir_ins(F, OP_AND, IT_I32, ir_ins(F, OP_XOR, IT_I32, up, ir_const(F, IT_I32, 1)), down));
-        }
-        ir_br(F, cond, body, exit_);
-    } else
-        ir_br(F, truth(gen(n->kid[1]), n->kid[1]->ty), body, exit_);
+    loop_test(n, is_for, iv, it, end_slot, step_slot, body, exit_);
     F->cur = body;
     brk_blk = exit_;
-    cont_blk = is_for ? step : headb;
+    cont_blk = latch;
     for (k = body_from; k < n->n; k++)
         gen(n->kid[k]);
-    if (is_for) {
-        ir_jmp(F, step);
-        F->cur = step;
+    ir_jmp(F, latch);
+    F->cur = latch;
+    if (is_for)
         store(var_addr(iv), it, arith("+", load(var_addr(iv), it),
                                       step_slot ? load(ir_slot_addr(F, step_slot, 0), it) : ir_const(F, ity(it), 1), it));
-    }
-    ir_jmp(F, headb);
+    loop_test(n, is_for, iv, it, end_slot, step_slot, body, exit_);
     F->cur = exit_;
     brk_blk = sb;
     cont_blk = sc;
