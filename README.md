@@ -166,6 +166,11 @@ no bounds checks. `==`, `!=`, `<` ... of slices and arrays compare what they hol
 the shorter first): `w == "the"`, `sort` of a `[][]u8`. A string literal is a `[N]u8`, so a slice where one is
 wanted, and a `*u8` to C. `hs x` hashes a number or what a slice holds (a `u64`).
 
+`+ - * / % & | ^ << >>` with a slice (of numbers) on either side work element by element, a number on the other side
+standing for each element: `a*b + 1` is a new slice (`mk`, of the shorter's length), `-s` is `0 - s`, and `s += t`,
+`s *= 2` ... change `s` in place. Each is a loop, as one would write it (so mcc vectorises it): `sum(a*b)` is a dot
+product. An array takes part as `a[]` (`a + 1` of an array is still an address).
+
     sum s:[]i =
       t = 0
       @ x s: t += x
