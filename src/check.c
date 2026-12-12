@@ -1578,6 +1578,17 @@ static Ty *chk_list(Cx *c, Node *n)
             return set(n, r, 0);
         }
     }
+    if (strcmp(h, "push") == 0 && na == 2 && head(n->kid[1]) && strcmp(head(n->kid[1]), "&") == 0 && n->kid[1]->n == 2 &&
+        n->kid[1]->kid[1]->k == N_SYM && !lookup(c->fn, n->kid[1]->kid[1]->sym) && !fn_find(n->kid[1]->kid[1]->sym) &&
+        !is_keyword(n->kid[1]->kid[1]->sym)) { /* push &s x, s a new name: s is made a []T, T x's type, empty */
+        Node *x = n->kid[2];
+        Var *v;
+        chk(c, x);
+        need_value(x);
+        v = var_new(&c->fn->vars, n->kid[1]->kid[1]->sym,
+                    ty_slice(node_aty(x)->k == K_ARR ? ty_slice(node_aty(x)->b) : x->lit ? declared_type(x) : x->ty));
+        v->zero = 1;
+    }
     if (ew_fn(c, n) && ew_of(c, n)) /* f of each element */
         return elementwise(c, n, h, 0);
     return chk_call(c, n);

@@ -40,4 +40,4 @@ abstraction, with Python-like surface syntax over s-expressions.
 - std is implicit: main.c load() puts (use std) before the program's own file. Macros (macro.c cur_file) and globals
   (glob_in, var_find) are of their file like functions; a library's symbols (file > 1) are name$file. gen_program
   makes only what main reaches.
-- check.c map_decl: `d[k] = v` / `op=` with d a new name declares d a map (Var.zero: gen_body clears it at entry).
+- check.c map_decl: `d[k] = v` / `op=` with d a new name declares d a map (Var.zero: gen_body clears it at entry).  `push &s x`, s a new name, declares s a []T the same way (chk_list, before chk_call).
