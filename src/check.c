@@ -535,6 +535,7 @@ static Ty *elementwise(Cx *c, Node *n, const char *h, int inplace);
 static int ew_of(Cx *c, Node *e);
 static Fn *ew_fn(Cx *c, Node *e);
 static int ew_ix(Node *e);
+static void map_decl(Cx *c, Node *l, Node *r);
 static Ty *ew_sty(Cx *c, Node *a);
 static Ty *fn_ret(Fn *f);
 static Fn *fn_add(u32 name, Node *at);
@@ -1323,6 +1324,7 @@ static Ty *chk_list(Cx *c, Node *n)
     /* ---- assignment and declarations ---- */
     if (strcmp(h, "=") == 0 && na == 2) {
         Node *l = n->kid[1], *r = n->kid[2];
+        map_decl(c, l, r);
         if (l->k == N_SYM && !lookup(c->fn, l->sym)) {
             if (is_keyword(l->sym))
                 ml_error(l, "'%s' is a keyword", intern_str(l->sym));
@@ -1361,6 +1363,7 @@ static Ty *chk_list(Cx *c, Node *n)
     if (na == 2 && strlen(h) >= 2 && h[strlen(h) - 1] == '=' && strcmp(h, "==") && strcmp(h, "!=") && strcmp(h, "<=") &&
         strcmp(h, ">=")) {
         Node *l = n->kid[1], *r = n->kid[2];
+        map_decl(c, l, r);
         chk(c, l);
         if (!is_lvalue(l))
             ml_error(l, "this cannot be assigned");
@@ -1578,6 +1581,30 @@ static Ty *chk_list(Cx *c, Node *n)
     if (ew_fn(c, n) && ew_of(c, n)) /* f of each element */
         return elementwise(c, n, h, 0);
     return chk_call(c, n);
+}
+
+/* d[k] = v, d[k] += v ..., d a new name: d is made a map, [K]V of k's type and v's (a string's: a []u8), empty */
+static void map_decl(Cx *c, Node *l, Node *r)
+{
+    Node *d, *k;
+    Ty *kt, *vt;
+    Var *v;
+    if (!(head(l) && strcmp(head(l), "[]") == 0 && l->n == 3) || l->kid[1]->k != N_SYM)
+        return;
+    d = l->kid[1];
+    k = l->kid[2];
+    if (lookup(c->fn, d->sym) || fn_find(d->sym) || rec_find(d->sym) || is_keyword(d->sym) || (head(k) && strcmp(head(k), "..") == 0))
+        return;
+    chk(c, k);
+    chk(c, r);
+    need_value(k);
+    need_value(r);
+    kt = node_aty(k)->k == K_ARR ? ty_slice(node_aty(k)->b) : k->lit ? declared_type(k) : k->ty;
+    vt = node_aty(r)->k == K_ARR ? ty_slice(node_aty(r)->b) : r->lit ? declared_type(r) : r->ty;
+    if (kt->k == K_REC && !kt->slice)
+        ml_error(k, "a map's key is a number, a pointer or a slice, not %s", tyname(kt));
+    v = var_new(&c->fn->vars, d->sym, ty_map(kt, vt));
+    v->zero = 1;
 }
 
 /* ---- element-wise arithmetic of slices ----

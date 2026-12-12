@@ -91,7 +91,7 @@ and `name =` over an indented block are functions of no parameters), unless a fu
       @ j i*i..n..i: s[j] = 1
     pr c
 
-On the same programs ml takes about 0.26 of C's tokens and 0.69 of Python's (`bench/tokens`).
+On the same programs ml takes about 0.24 of C's tokens and 0.64 of Python's (`bench/tokens`).
 
 **Top level.** `name params = body` defines a function, `name = constant` a global, `name:T` a zero global,
 `rec Name field:T ...` a record, `mac name params = template` a macro, `use name` (or `use "path"`) the
@@ -184,12 +184,12 @@ argument mapped. An array takes part as `a[]` (`a + 1` of an array is still an a
     pr sum(a) sum(a[2..5]) "hello world"[0..5]
 
 **Maps.** `[K]V` maps keys `K` (a number, a pointer or a slice) to values `V`; a variable of one starts empty.
-`d[k]` is k's value as a place (`d[k] += 1`), made, zeroed, when k is not there. `d.n` is how many keys there are;
+`d[k]` is k's value as a place (`d[k] += 1`), made, zeroed, when k is not there. A new name's first `d[k] = v` or `d[k] += v`
+makes `d` a map of k's type to v's (a string: `[]u8`), empty where the function begins: `@ w sp(rda): c[w] += 1`. `d.n` is how many keys there are;
 `@ e d` visits the entries (copies; `e.k`, `e.v`) in no set order; `pr` prints `{k:v k:v}`. With std:
 `has d k` asks without making k, `dl &d k` takes it out, `top d` is the entry of greatest value. A map is a hash
 table, open addressing with linear probing (`lib/std.ml` and the prelude in `src/main.c` hold its code, in ml).
 
-    c:[[]u8]i
     @ w sp(rda): c[w] += 1
     t = top(c)
     pr c.n t.k t.v

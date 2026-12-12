@@ -12,11 +12,11 @@ lines are left out. The C and Python are written plainly, as one would, not golf
 | points | 56 | 115 | 97 | 0.49 | 0.58 |
 | sortsum | 33 | 190 | 50 | 0.17 | 0.66 |
 | lines | 8 | 76 | 24 | 0.11 | 0.33 |
-| wc | 33 | 279 | 38 | 0.12 | 0.87 |
-| csv | 69 | 268 | 78 | 0.26 | 0.88 |
+| wc | 25 | 279 | 38 | 0.09 | 0.66 |
+| csv | 53 | 268 | 78 | 0.20 | 0.68 |
 | stats | 43 | 264 | 87 | 0.16 | 0.49 |
 | kernel | 70 | 158 | - | 0.44 | - |
-| all | | | | 0.26 | 0.69 |
+| all | | | | 0.24 | 0.64 |
 
 Where ml loses tokens still: a declared type costs three or four (`s:*u8`, `a:[8]i`), and the indentation of a block is
 a token a line, as Python's is. wc (a word count, the most frequent word) is a map and two

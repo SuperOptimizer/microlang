@@ -1423,6 +1423,8 @@ static void gen_body(Fn *f)
             ir_store(F, M_64, ir_slot_addr(F, v->slot, 0), heap(ty_size(v->ty)));
         } else
             v->slot = new_slot(v->ty);
+        if (v->zero)
+            clear(var_addr(v), v->ty);
         if (opt_debug && v->name != intern_cstr(" "))
             dwarf_var(F->sym, v->name, dw_type(v->ty), v->slot, v->param, v->boxed, node_loc(d));
         if (v->param) {
