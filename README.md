@@ -73,7 +73,7 @@ The reader's rules:
 | `# ...` | a comment |
 
 Precedence, lowest first: `= += -= *= /= %= &= |= ^= <<= >>=` (right to left), `||`, `&&`,
-`== != < <= > >=`, `..`, `|`, `^`, `&`, `<< >>`, `+ -`, `* / %`, then prefix operators, then `f(..)`, `a[..]`,
+`== != < <= > >=`, `..`, `|`, `^`, `&`, `<< >>`, `+ -`, `* / %`, `**` (right to left), then prefix operators, then `f(..)`, `a[..]`,
 `.x` and `:T`.
 
 ## The language
@@ -91,7 +91,7 @@ and `name =` over an indented block are functions of no parameters), unless a fu
       @ j i*i..n..i: s[j] = 1
     pr c
 
-On the same programs ml takes about 0.24 of C's tokens and 0.64 of Python's (`bench/tokens`).
+On the same programs ml takes about 0.24 of C's tokens and 0.62 of Python's (`bench/tokens`).
 
 **Top level.** `name params = body` defines a function, `name = constant` a global, `name:T` a zero global,
 `rec Name field:T ...` a record, `mac name params = template` a macro, `use name` (or `use "path"`) the
@@ -133,6 +133,7 @@ calls are of its own, std's of std's.
 | `do a b ...` | sequence; its value is the last |
 | `*p`, `&x`, `p[i]`, `p+n`, `p-q` | memory, scaled as in C |
 | `&& \|\| !` | short-circuit logic |
+| `a**k` | a power: k a whole number 1..8 is a's type, a multiplied (a evaluated once); else `pow`, an `f64` (`-x**2` is `(-x)**2`) |
 
 A bare name of a zero-parameter function is a call (`hi` is `hi()`), as are `br`, `co`, `^`, `pr`.
 

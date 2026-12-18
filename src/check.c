@@ -550,6 +550,15 @@ static Ty *fn_ret(Fn *f);
 static Fn *fn_add(u32 name, Node *at);
 static void declare_params(Fn *f, Node *list, u32 from, int is_ext);
 
+static u32 ew_count;
+
+static Node *ew_sym(Node *at, const char *s, u32 k)
+{
+    char b[32];
+    sprintf(b, s, (unsigned)k);
+    return node_sym(b, at->line, at->col);
+}
+
 static const char *head(Node *n)
 {
     return n->k == N_LIST && n->n && n->kid[0]->k == N_SYM ? intern_str(n->kid[0]->sym) : 0;
@@ -1514,6 +1523,36 @@ static Ty *chk_list(Cx *c, Node *n)
             ml_error(n, "indexing %s", tyname(t));
         return set(n, t->b->k == K_ARR ? ty_ptr(t->b->b) : t->b, 0);
     }
+    if (na == 2 && strcmp(h, "**") == 0) {
+        /* a**k, k a whole number 1..8: a*a*... (a once); else pow(a b), an f64 */
+        Node *a = n->kid[1], *b = n->kid[2];
+        if (ew_of(c, n))
+            return elementwise(c, n, h, 0);
+        chk(c, a);
+        chk(c, b);
+        need_value(a);
+        need_value(b);
+        if (!ty_isnum(a->ty) || !ty_isnum(b->ty))
+            ml_error(n, "'**' of %s and %s", tyname(a->ty), tyname(b->ty));
+        if (b->k == N_INT && b->i >= 1 && b->i <= 8) {
+            Node *x = a, *m, *d = form(n, "do", 0, 0);
+            u32 j;
+            if (a->k != N_SYM) {
+                x = ew_sym(n, "_p%u", ew_count++);
+                node_add(d, form(n, "=", x, a));
+            }
+            m = node_copy(x);
+            for (j = 1; j < b->i; j++)
+                m = form(n, "*", m, node_copy(x));
+            node_add(d, m);
+            *n = *d;
+            return chk(c, n);
+        }
+        n->kid[0] = node_sym("pow", n->line, n->col);
+        n->kid[1] = form(n, ":", a, node_sym("f", n->line, n->col));
+        n->kid[2] = form(n, ":", b, node_sym("f", n->line, n->col));
+        return chk(c, n);
+    }
     if (na >= 2 && (strcmp(h, "+") == 0 || strcmp(h, "-") == 0 || strcmp(h, "*") == 0 || strcmp(h, "/") == 0 ||
                     strcmp(h, "%") == 0 || strcmp(h, "&") == 0 || strcmp(h, "|") == 0 || strcmp(h, "^") == 0 ||
                     strcmp(h, "<<") == 0 || strcmp(h, ">>") == 0)) {
@@ -1718,18 +1757,10 @@ static void map_decl(Cx *c, Node *l, Node *r)
    fused into the one loop:
      a*b + 1:  (do (= _sK a) (= _sK' b) (= _nK len) (= _rK (mk T _nK)) (@ _iK (.. 0 _nK) (= ([] _rK _iK) (+ (* ([] _sK _iK) ([] _sK' _iK)) 1))) _rK)
    (len the shortest's); s op= e, s a slice, does it in place, (op= ([] _sK _iK) e_i), its value s. */
-static u32 ew_count;
-
-static Node *ew_sym(Node *at, const char *s, u32 k)
-{
-    char b[32];
-    sprintf(b, s, (unsigned)k);
-    return node_sym(b, at->line, at->col);
-}
 
 static int ew_op(const char *h)
 {
-    static const char *ops[] = {"+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", 0};
+    static const char *ops[] = {"+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "**", 0};
     int k;
     for (k = 0; h && ops[k]; k++)
         if (strcmp(h, ops[k]) == 0)
@@ -1881,6 +1912,8 @@ static Node *ew_elem(Cx *c, Node *e, Node *d, u32 k, Node **len, Ty **t, int *li
                 ml_error(e, "'%s' of %s", h, tyname(tj));
             if (j == 1)
                 *t = tj, *lit = lj;
+            else if (strcmp(h, "**") == 0) /* (a whole power: a's type; else a f64) */
+                *t = e->kid[2]->k == N_INT ? *t : t_f64, *lit = 0;
             else {
                 *t = ew_unify(*t, *lit, tj, lj, h[0] == '<' || h[0] == '>');
                 *lit = *lit && lj;
