@@ -1,4 +1,5 @@
 # a 3-point stencil on the device: an array literal in a kernel, f32, xadd
+# only x86-64 (its asm, or kernels: the CUDA run time is for x86-64 Linux)
 gpu st a:*f32 b:*f32 h:*i n:i =
   ? ix < n:
     w = [0.25 0.5 0.25]

@@ -2,6 +2,7 @@
 # The tests: each tests/NAME.ml is compiled and run (its stdin tests/NAME.in, if there is one), its output (and "exit=N" when not 0) compared with tests/NAME.out;
 # MLFLAGS (e.g. -O0) are passed to each compile. Its s-expressions (ml --sx) must read back to themselves and compile to a program with the same output. Each
 # tests/err/NAME.ml must fail with the message its first line names (# expect: TEXT).
+# MLTARGET (aarch64-linux): the tests compiled for it and run under qemu, but those with a line '# only x86-64'.
 ML=${1:-build/ml}
 case $ML in /*) ;; *) ML=$(pwd)/$ML ;; esac
 T=$(mktemp -d)
@@ -9,13 +10,19 @@ trap 'rm -rf "$T"' EXIT
 pass=0
 fail=0
 bad() { echo "FAIL $1: $2"; fail=$((fail + 1)); }
+RUN=
+if [ -n "$MLTARGET" ]; then
+    MLFLAGS="$MLFLAGS --target=$MLTARGET"
+    case $MLTARGET in aarch64*|arm64*) RUN=$(command -v qemu-aarch64-static || echo qemu-aarch64) ;; esac
+fi
 for f in tests/*.ml; do
     n=$(basename "$f" .ml)
+    [ -n "$MLTARGET" ] && grep -q '^# only x86-64' "$f" && continue
     out=$T/$n.out
     "$ML" $MLFLAGS "$f" -o "$T/$n" 2> "$T/$n.err" || { bad "$n" "does not compile: $(head -1 "$T/$n.err")"; continue; }
     in=/dev/null
     [ -f "tests/$n.in" ] && in="tests/$n.in"
-    "$T/$n" < "$in" > "$out" 2>&1
+    $RUN "$T/$n" < "$in" > "$out" 2>&1
     st=$?
     [ $st -eq 0 ] || echo "exit=$st" >> "$out"
     if [ -f "tests/$n.out" ] && ! cmp -s "$out" "tests/$n.out"; then
@@ -27,7 +34,7 @@ for f in tests/*.ml; do
     "$ML" --sx "$f" > "$T/$n.sx" && "$ML" --sx "$T/$n.sx" > "$T/$n.sx2" || { bad "$n" "--sx fails"; continue; }
     cmp -s "$T/$n.sx" "$T/$n.sx2" || { bad "$n" "--sx does not read back to itself"; continue; }
     cp "$T/$n.sx" "tests/.$n.sx.ml" # (beside the test: what it uses is found from there)
-    "$ML" $MLFLAGS "tests/.$n.sx.ml" -o "$T/$n.x" && "$T/$n.x" < "$in" > "$T/$n.xout" 2>&1
+    "$ML" $MLFLAGS "tests/.$n.sx.ml" -o "$T/$n.x" && $RUN "$T/$n.x" < "$in" > "$T/$n.xout" 2>&1
     st=$?
     [ $st -eq 0 ] || echo "exit=$st" >> "$T/$n.xout"
     rm -f "tests/.$n.sx.ml"
@@ -45,6 +52,7 @@ for f in tests/err/*.ml; do
         pass=$((pass + 1))
     fi
 done
+[ -n "$MLTARGET" ] && { echo "$pass passed, $fail failed"; [ $fail -eq 0 ]; exit; }
 # -g: line tables and variables, checked with gdb where there is one
 if command -v gdb > /dev/null 2>&1; then
     if "$ML" -g -O0 tests/dbg/crash.ml -o "$T/crash" &&

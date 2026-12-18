@@ -1,4 +1,5 @@
 # x86-64 inline assembly: popcnt, a syscall (write), rdtsc, a pinned register
+# only x86-64 (its asm, or kernels: the CUDA run time is for x86-64 Linux)
 x:u = 0xff00ff
 pr as(u "popcnt %1, %0" x)
 s = "hi from a syscall\n"

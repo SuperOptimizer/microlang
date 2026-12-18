@@ -1,4 +1,5 @@
 # generic kernels (each launch's argument types make a copy), gm T n, mk T n
+# only x86-64 (its asm, or kernels: the CUDA run time is for x86-64 Linux)
 gpu sq p n = ? ix < n: p[ix] = p[ix]*p[ix]
 gpu add p v n = ? ix < n: p[ix] += v
 n = 1000

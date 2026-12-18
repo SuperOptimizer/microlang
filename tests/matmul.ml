@@ -1,4 +1,5 @@
 # c = a b on the device in 16x16 tiles of shared memory, a 2-D grid; checked against the host
+# only x86-64 (its asm, or kernels: the CUDA run time is for x86-64 Linux)
 T = 16
 gpu mm a:*f32 b:*f32 c:*f32 n:i32 =
   sh x:[16][16]f32

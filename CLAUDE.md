@@ -8,6 +8,8 @@ abstraction, with Python-like surface syntax over s-expressions.
     make MICROC=<microc checkout with mcc built>   # default ../microc
     (in microc: make && make x64 && sh mkcuda.sh build/stage0/mcc build/stage0   # the CUDA run time the gpu tests link)
     make test MICROC=...                           # tests/run.sh: outputs, --sx round trip, error messages
+    MLTARGET=aarch64-linux sh tests/run.sh         # the same for aarch64, under qemu-aarch64(-static); needs microc's
+                                                   # sh mklxlibc.sh build/stage0/mcc build/stage0 (tests with '# only x86-64' skipped)
 - A new test: tests/NAME.ml; the first run writes tests/NAME.out, which must then be checked by hand.
 - An error test: tests/err/NAME.ml, first line `# expect: TEXT`.
 

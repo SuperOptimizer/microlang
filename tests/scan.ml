@@ -1,4 +1,5 @@
 # a prefix sum of each block of 256 on the device (Hillis-Steele in shared memory), and a histogram of bytes
+# only x86-64 (its asm, or kernels: the CUDA run time is for x86-64 Linux)
 gpu scan a:*i32 o:*i32 n:i =
   sh s:[256]i32
   s[tx] = ? ix < n a[ix] 0

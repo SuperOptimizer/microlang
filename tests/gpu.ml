@@ -1,4 +1,5 @@
 # kernels: gpu name params = body; go k grid block args; tx..iz the thread's place; sync; xadd; gm
+# only x86-64 (its asm, or kernels: the CUDA run time is for x86-64 Linux)
 poly x:f32 = x*x*0.5 + x + 1   # an ordinary function, called from host and device alike
 gpu map p:*f32 n:i32 = ? ix < n: p[ix] = poly(p[ix])
 gpu count p:*f32 n:i32 hits:*i32 total:*i64 =

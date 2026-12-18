@@ -22,7 +22,11 @@ mcc's optimiser, x86-64 code generator, object writer and linker take over.
     make test MICROC=...
 
 `MICROC` defaults to `../microc`. `ml` links mcc's sources (all but its `main.c`) and calls that tree's
-`build/stage0/mcc` to link programs. `ML_MCC=path` in the environment names another mcc. Target: x86-64 Linux.
+`build/stage0/mcc` to link programs. `ML_MCC=path` in the environment names another mcc. Target: x86-64 Linux, or
+aarch64 Linux with `--target=aarch64-linux` (mcc's own C library for it: `sh mklxlibc.sh build/stage0/mcc build/stage0`
+in microc; `-r` runs the program under qemu-aarch64 on an x86-64 machine; the tests pass so, `MLTARGET=aarch64-linux
+sh tests/run.sh`, but for asm and kernels). `--target=arm64-macos` writes Mach-O; mcc's macOS C library has no
+`malloc_usable_size` or `open_memstream` yet, so only a program without `push` and `fm` links there (untested).
 Programs with kernels link mcc's CUDA run time from beside that mcc; build it in the microc tree with
 `make x64 && sh mkcuda.sh build/stage0/mcc build/stage0`. Its CPU half (mcuda) runs the PTX without a GPU.
 
@@ -35,6 +39,7 @@ Programs with kernels link mcc's CUDA run time from beside that mcc; build it in
     ml --ptx k.ptx prog.ml   also the kernels' PTX, as text
     ml -O0 | -O1 | -O2       as mcc's
     ml -g prog.ml            DWARF: gdb's breakpoints, backtraces and variables by ml's lines and names
+    ml --target=aarch64-linux prog.ml   for aarch64 Linux (arm64-macos: Mach-O)
 
 ## One syntax, two spellings
 

@@ -1,4 +1,5 @@
 # a sum on the device: each block adds its 256 numbers in shared memory, a tree of halves, sync between
+# only x86-64 (its asm, or kernels: the CUDA run time is for x86-64 Linux)
 gpu red p:*f32 n:i32 out:*f32 =
   sh s:[256]f32
   s[tx] = ? ix<n p[ix] 0

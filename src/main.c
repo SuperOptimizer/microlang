@@ -327,7 +327,7 @@ static u32 load(const char *path, Node *at, Node *out)
 
 static void usage(void)
 {
-    fprintf(stderr, "usage: ml [-c | -r | --sx | --ex | --ir] [-o out] [--ptx file.ptx] [-O0|-O1|-O2] [-g] file.ml [args for -r]\n");
+    fprintf(stderr, "usage: ml [-c | -r | --sx | --ex | --ir] [-o out] [--ptx file.ptx] [-O0|-O1|-O2] [-g] [--target=aarch64-linux|arm64-macos] file.ml [args for -r]\n");
     exit(2);
 }
 
@@ -343,6 +343,7 @@ int main(int argc, char **argv)
 {
     const char *in = 0, *out = 0, *mcc = getenv("ML_MCC");
     int compile_only = 0, sx = 0, dump_ir = 0, run_it = 0, gpu = 0, i, k;
+    const char *target = 0;
     size_t len;
     u8 *text;
     Node *pre, *top, *all;
@@ -368,7 +369,15 @@ int main(int argc, char **argv)
             opt_ptx_out = argv[++i]; /* the kernels' PTX, as text */
         else if (strcmp(a, "-o") == 0 && i + 1 < argc)
             out = argv[++i];
-        else if (strcmp(a, "-g") == 0)
+        else if (strncmp(a, "--target=", 9) == 0) {
+            /* another machine: aarch64 (arm64) Linux, or arm64 macOS (apple, macos, darwin); x86_64 is this one */
+            target = a + 9;
+            opt_arch = strncmp(target, "x86_64", 6) == 0 || strncmp(target, "amd64", 5) == 0 ? ARCH_X64 : ARCH_ARM64;
+            opt_target = strstr(target, "apple") || strstr(target, "macos") || strstr(target, "darwin") ? TARGET_MACOS
+                                                                                                        : TARGET_LINUX;
+            if (opt_arch == ARCH_X64 && opt_target == TARGET_MACOS)
+                usage();
+        } else if (strcmp(a, "-g") == 0)
             opt_debug = 1; /* line tables: a debugger's breakpoints and backtraces by ml's lines */
         else if (strcmp(a, "-O0") == 0)
             opt_level = 0;
@@ -449,7 +458,10 @@ int main(int argc, char **argv)
     if (opt_debug)
         dwarf_finish(o);
     memset(&b, 0, sizeof b);
-    elf_write_obj(&b, o);
+    if (opt_target == TARGET_MACOS)
+        macho_write_obj(&b, o);
+    else
+        elf_write_obj(&b, o);
     if (compile_only) {
         const char *path = out;
         if (!path) {
@@ -472,13 +484,15 @@ int main(int argc, char **argv)
     sprintf(obj_path, "%s.ml%d.o", out ? out : in, os_getpid());
     os_write_file(obj_path, b.p, b.len, 0);
     {
-        size_t n = strlen(mcc) * 2 + strlen(obj_path) * 3 + 180;
+        size_t n = strlen(mcc) * 2 + strlen(obj_path) * 3 + 180 + (target ? strlen(target) : 0);
         char *exe = 0;
         if (run_it) {
             exe = (char *)xmalloc(strlen(obj_path) + 8);
             sprintf(exe, "%s.exe", obj_path);
         }
         cmd = (char *)xmalloc(n + (exe ? strlen(exe) : strlen(out)));
+        if (gpu && target)
+            die("kernels are for this machine (x86-64 Linux), not --target=%s", target);
         if (gpu) {
             /* kernels: the CUDA run time of mcc (mcuda), from beside mcc, with mcc's own C library */
             char *dir = (char *)xmalloc(strlen(mcc) + 1), *sl;
@@ -492,7 +506,8 @@ int main(int argc, char **argv)
                     obj_path, exe ? exe : out, dir);
             free(dir);
         } else
-            sprintf(cmd, "'%s' '%s' -o '%s' -lm", mcc, obj_path, exe ? exe : out);
+            sprintf(cmd, "'%s'%s%s%s '%s' -o '%s' -lm", mcc, target ? " '--target=" : "", target ? target : "",
+                    target ? "'" : "", obj_path, exe ? exe : out);
         sprintf(cmd + strlen(cmd), " 2>'%s.err'", obj_path);
         k = run(cmd);
         remove(obj_path);
@@ -527,6 +542,12 @@ int main(int argc, char **argv)
         if (run_it) {
             Buf c;
             memset(&c, 0, sizeof c);
+#if defined(__x86_64__)
+            if (opt_arch == ARCH_ARM64 && opt_target == TARGET_LINUX) { /* (aarch64 here: under qemu) */
+                const char *q = os_exists("/usr/bin/qemu-aarch64-static") ? "qemu-aarch64-static " : "qemu-aarch64 ";
+                buf_put(&c, q, strlen(q));
+            }
+#endif
             buf_put(&c, strchr(exe, '/') ? "'" : "'./", strchr(exe, '/') ? 1 : 3);
             buf_put(&c, exe, strlen(exe));
             buf_put(&c, "'", 1);

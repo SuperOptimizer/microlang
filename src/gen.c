@@ -520,6 +520,16 @@ static Fn *libc_fn(const char *name)
     return f;
 }
 
+/* the object's symbol of a name: macOS's C names begin with '_' */
+static u32 named_sym(u32 name)
+{
+    char b[200];
+    if (opt_target == TARGET_LINUX)
+        return obj_named_sym(O, name);
+    sprintf(b, "_%.190s", intern_str(name));
+    return obj_named_sym(O, intern_cstr(b));
+}
+
 static u32 fn_sym(Fn *f)
 {
     if (!f->sym) {
@@ -527,7 +537,7 @@ static u32 fn_sym(Fn *f)
         int own = f->shared && f->file > 1; /* name$file: a library's, when another file has a function of its name */
         if (own)
             sprintf(b, "%.140s$%u", intern_str(f->name), (unsigned)f->file);
-        f->sym = obj_named_sym(O, own ? intern_cstr(b) : f->name);
+        f->sym = named_sym(own ? intern_cstr(b) : f->name);
         O->syms[f->sym].global = (u8)!f->lambda;
     }
     return f->sym;
@@ -1012,7 +1022,7 @@ static u64 sz_of(Node *n);
 
 static u32 csym(const char *name)
 {
-    return obj_named_sym(O, intern_cstr(name));
+    return named_sym(intern_cstr(name));
 }
 
 /* threadIdx, blockIdx, blockDim, gridDim are objects of three u32 that the PTX back end knows by their names */
@@ -1396,9 +1406,9 @@ static void gen_global(Var *v, Node *init)
     if (v->file > 1) { /* a library's: name$file (the program may have one of its name) */
         char b[160];
         sprintf(b, "%.140s$%u", intern_str(v->name), (unsigned)v->file);
-        v->sym = obj_named_sym(O, intern_cstr(b));
+        v->sym = named_sym(intern_cstr(b));
     } else
-        v->sym = obj_named_sym(O, v->name);
+        v->sym = named_sym(v->name);
     O->syms[v->sym].global = 1;
     if (!init) {
         sec = SEC_BSS;
