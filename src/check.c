@@ -1709,6 +1709,21 @@ static Ty *chk_list(Cx *c, Node *n)
             made_var(c, d->sym, ty_map(kt, ty_slice(xt)));
         }
     }
+    if (strcmp(h, "in") == 0 && na == 2 && !fn_find(n->kid[0]->sym) && !lookup(c->fn, n->kid[0]->sym)) {
+        /* in x s: x a key of the map s, an element of the slice or array s, or a piece of the text s (0 or 1) */
+        Node *x = n->kid[1], *s = n->kid[2];
+        Ty *st = chk(c, s), *xt = x->k == N_STR ? ty_slice(t_u8) : chk(c, x);
+        if (st->map)
+            *n = *form(n, "has", s, x);
+        else if ((st == ty_slice(t_u8) || s->k == N_STR) && xt == ty_slice(t_u8))
+            *n = *form(n, ">=", form(n, "fs", s, x), node_new(N_INT, n->line, n->col));
+        else if (st->slice || node_aty(s)->k == K_ARR)
+            *n = *form(n, ">=", form(n, "find", node_aty(s)->k == K_ARR ? form(s, "[]", s, 0) : s, x),
+                       node_new(N_INT, n->line, n->col));
+        else
+            ml_error(n, "in x s: s is a map, a slice or an array, not %s", tyname(st));
+        return chk(c, n);
+    }
     if (strcmp(h, "sum") == 0 && na == 1 && fn_find(n->kid[0]->sym) && fn_find(n->kid[0]->sym)->file > 1 &&
         !lookup(c->fn, n->kid[0]->sym) && ew_form(c, n->kid[1]) && ew_of(c, n->kid[1])) { /* sum(a*b): no slice made */
         Ty *t = ew_sum(c, n);
