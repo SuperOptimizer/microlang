@@ -600,6 +600,8 @@ static Ty *declared_type(Node *val)
         ml_error(val, "this has no value to give a variable");
     if (val->lit)
         return val->ty->k == K_FLT ? t_f64 : t_i64;
+    if (val->k == N_STR) /* s = "text": a []u8 */
+        return ty_slice(t_u8);
     return val->ty;
 }
 
@@ -666,6 +668,8 @@ static void can_assign(Node *at, Ty *to, Ty *from)
             return;
         ml_error(at, "%s cannot become %s", tyname(from), tyname(to));
     }
+    if (to->k == K_PTR && from == ty_slice(t_u8) && (to->b == t_u8 || to->b == t_i8 || to->b == t_void))
+        return; /* text where C wants a *u8: its bytes (a literal's end in a 0) */
     if (to->k == K_REC || from->k == K_REC) {
         if (to->slice && from->k == K_ARR && from->b == to->b)
             return; /* an array becomes a slice of all of it */
@@ -1066,8 +1070,8 @@ static Ty *chk_list(Cx *c, Node *n)
                 a = a->kid[1];
             t = chk(c, a);
             need_value(a);
-            if (!ty_isint(t) && t->k != K_PTR && t->k != K_ARR)
-                ml_error(a, "an operand of as is an integer or a pointer, not %s", tyname(t));
+            if (!ty_isint(t) && t->k != K_PTR && t->k != K_ARR && !t->slice)
+                ml_error(a, "an operand of as is an integer or a pointer (or a slice: its p), not %s", tyname(t));
         }
         return set(n, rt, 0);
     }
@@ -1459,7 +1463,7 @@ static Ty *chk_list(Cx *c, Node *n)
             ml_error(n, "'&' of something that is not a variable or a place in memory");
         return set(n, ty_ptr(e->ty), 0);
     }
-    if (strcmp(h, "[]") == 0 && (na == 1 || (na == 2 && head(n->kid[2]) && strcmp(head(n->kid[2]), "..") == 0 && n->kid[2]->n == 3))) {
+    if (strcmp(h, "[]") == 0 && (na == 1 || (na == 2 && head(n->kid[2]) && strcmp(head(n->kid[2]), "..") == 0 && n->kid[2]->n >= 2))) {
         /* a[lo..hi], a[]: a slice of an array, a pointer or a slice */
         Ty *t;
         chk(c, n->kid[1]);
@@ -1468,10 +1472,14 @@ static Ty *chk_list(Cx *c, Node *n)
             ml_error(n, "a slice of %s%s", tyname(t), t->k == K_PTR ? ": a pointer needs its bounds, p[lo..hi]" : "");
         if (na == 2) {
             Node *r = n->kid[2];
+            if (r->n == 2 && t->k == K_PTR)
+                ml_error(n, "a pointer needs its bounds: p[lo..hi]");
             chk(c, r->kid[1]);
-            chk(c, r->kid[2]);
             need_int(r->kid[1]);
-            need_int(r->kid[2]);
+            if (r->n == 3) {
+                chk(c, r->kid[2]);
+                need_int(r->kid[2]);
+            }
             set(r, t_i64, 0);
         }
         return set(n, ty_slice(t->b), 0);

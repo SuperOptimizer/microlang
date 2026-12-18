@@ -81,6 +81,8 @@ static u32 conv(u32 v, Ty *from, Ty *to)
     u64 c;
     if (to->slice && from->k == K_ARR) /* an array becomes a slice of all of it */
         return mk_slice(to, v, ir_const(F, IT_I64, from->n));
+    if (from->slice && to->k == K_PTR) /* text as a *u8: its p */
+        return ir_load(F, IT_I64, M_64, v);
     if (from->lam && to->k == K_FN) { /* a lambda's copy for to's parameters (the checker made it) */
         Fn *g = from->lamfn;
         if (to->nf && memcmp(g->pty, to->fty, to->nf * sizeof(Ty *)) != 0)
@@ -181,6 +183,14 @@ static u32 gen_xadd(Node *n);
 static u32 gen_asm(Node *n);
 static u32 gen_gm(Node *n);
 
+/* an index of a slice or an array (when ends): a literal below 0 counts from the end, len-k */
+static u32 from_end(Node *i, u32 len, int ends)
+{
+    if (ends && i->k == N_INT && (i64)i->i < 0)
+        return ir_ins(F, OP_ADD, IT_I64, len, ir_const(F, IT_I64, (i64)i->i));
+    return conv(gen(i), i->ty, t_i64);
+}
+
 /* -g: idx below len, or "file:line:col: index i is not below n" on stderr and abort() (a debugger stops there) */
 static void bounds(Node *n, u32 idx, u32 len)
 {
@@ -231,8 +241,13 @@ static u32 lv_addr(Node *n, Ty **t)
     }
     if (is(h, "[]")) {
         Node *a = n->kid[1], *i = n->kid[2];
-        u32 base = gen(a), idx = conv(gen(i), i->ty, t_i64);
+        u32 base = gen(a), idx;
         u64 esz = ty_size(decay(a->ty)->b);
+        if (i->k == N_INT && (i64)i->i < 0 && (a->ty->slice || node_aty(a)->k == K_ARR)) /* s[-1]: the last */
+            idx = from_end(i, a->ty->slice ? ir_load(F, IT_I64, M_64, ir_ins(F, OP_ADD, IT_I64, base, ir_const(F, IT_I64, 8)))
+                                           : ir_const(F, IT_I64, node_aty(a)->n), 1);
+        else
+            idx = conv(gen(i), i->ty, t_i64);
         if (opt_debug && !dev_gen && (a->ty->slice || node_aty(a)->k == K_ARR)) /* -g: the index checked */
             bounds(n, idx, a->ty->slice ? ir_load(F, IT_I64, M_64, ir_ins(F, OP_ADD, IT_I64, base, ir_const(F, IT_I64, 8)))
                                         : ir_const(F, IT_I64, node_aty(a)->n));
@@ -926,8 +941,9 @@ static u32 gen_list(Node *n)
             hi = ir_const(F, IT_I64, at->k == K_ARR ? at->n : 0);
         if (na == 1)
             return mk_slice(n->ty, base, hi);
-        lo = conv(gen(n->kid[2]->kid[1]), n->kid[2]->kid[1]->ty, t_i64);
-        hi = conv(gen(n->kid[2]->kid[2]), n->kid[2]->kid[2]->ty, t_i64);
+        lo = from_end(n->kid[2]->kid[1], hi, at->k != K_PTR);
+        if (n->kid[2]->n == 3) /* (a[lo..]: hi is the length) */
+            hi = from_end(n->kid[2]->kid[2], hi, at->k != K_PTR);
         return mk_slice(n->ty, ir_ins(F, OP_ADD, IT_I64, base, ir_ins(F, OP_MUL, IT_I64, lo, ir_const(F, IT_I64, esz))),
                         ir_ins(F, OP_SUB, IT_I64, hi, lo));
     }
@@ -1064,7 +1080,7 @@ static u32 gen_asm(Node *n)
             reg = ml_asm_reg(intern_str(a->kid[2]->sym));
             a = a->kid[1];
         }
-        t = a->lit ? t_i64 : decay(node_aty(a));
+        t = a->lit ? t_i64 : a->ty->slice ? ty_ptr(a->ty->b) : decay(node_aty(a)); /* (a slice: its p) */
         args[nargs++] = conv(gen(a), a->ty, t);
         ops[nops].kind = 'r';
         ops[nops].ty = (u8)ity(t);
@@ -1393,9 +1409,13 @@ static void gen_global(Var *v, Node *init)
         sec = SEC_DATA;
         off = obj_reserve(O, SEC_DATA, size, al);
         memset(bytes, 0, sizeof bytes);
-        if (init->k == N_STR) {
+        if (init->k == N_STR) { /* (a []u8: {p n}) */
             buf_put(&O->sec[SEC_DATA], bytes, 8);
             obj_add_reloc(O, SEC_DATA, (u32)off, R_ABS64, str_sym(init), 0);
+            if (v->ty->slice) {
+                put_u64le(bytes, (u64)init->n);
+                buf_put(&O->sec[SEC_DATA], bytes, 8);
+            }
         } else {
             i64 iv;
             double fv;

@@ -160,13 +160,16 @@ Names in the template that end in `_` are new at each expansion, so temporaries 
     mac unless c body... = ? !c (do body)
     mac each i n body... = @ i 0..n body
 
-**Slices.** `[]T` is `{p:*T n:i64}`: `a[lo..hi]` slices an array, a pointer or a slice, `a[]` is all of an array,
+**Slices.** `[]T` is `{p:*T n:i64}`: `a[lo..hi]` slices an array, a pointer or a slice (`a[lo..]` to its end, `a[..hi]`
+from 0; of a slice or an array a literal below 0 counts from the end: `s[-1]`, `s[1..-1]`), `a[]` is all of an array,
 `s[i]` indexes, `s.n` and `s.p` are its length and pointer. An array passed or assigned where a slice is wanted
 becomes a slice of all of it. `pr` prints a slice or an array as `[1 2 3]`, and a `[]u8` as its text. There are
 no bounds checks, but with `-g` an index of a slice or an array is checked: out of it, the program prints
 `file:line:col: index i is not below n` and aborts (in a debugger, it stops there). `==`, `!=`, `<` ... of slices and arrays compare what they hold, element by element (`<` puts
 the shorter first): `w == "the"`, `sort` of a `[][]u8`. A string literal is a `[N]u8`, so a slice where one is
-wanted, and a `*u8` to C; a `*u8` (a C string) becomes a `[]u8` where one is wanted, as long as `strlen` says. `hs x` hashes a number or what a slice holds (a `u64`).
+wanted, and a `*u8` to C; a variable given one (`s = "hi"`) is a `[]u8`. A `[]u8` goes to C as its `*u8` (a
+literal's bytes end in a 0; others' need not), and a `*u8` (a C string) becomes a `[]u8` where one is wanted, as
+long as `strlen` says. A literal's bytes cannot be changed. `hs x` hashes a number or what a slice holds (a `u64`).
 
 `+ - * / % & | ^ << >>` with a slice (of numbers) on either side work element by element, a number on the other side
 standing for each element: `a*b + 1` is a new slice (`mk`, of the shorter's length), `-s` is `0 - s`, and `s += t`,

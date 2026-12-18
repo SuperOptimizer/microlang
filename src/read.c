@@ -374,9 +374,16 @@ static Node *postfix(void)
     }
 }
 
+static Node *binary(int minp);
+
 static Node *unary(void)
 {
     u32 line = lno, col = COL();
+    if (p + 2 < end && p[0] == '.' && p[1] == '.' && p[2] != ' ' && p[2] != ']') { /* ..hi: 0..hi */
+        Node *z = node_new(N_INT, line, col);
+        p += 2;
+        return list2("..", z, binary(7), line, col);
+    }
     if (p < end && (*p == '-' || *p == '!' || *p == '~' || *p == '*' || *p == '&') && p + 1 < end && !at_end_of_item() &&
         p[1] != ' ' && p[1] != '\t' && p[1] != '\n' && !(p[0] == '&' && p[1] == '&')) {
         char op[2];
@@ -407,6 +414,10 @@ static Node *binary(int minp)
         if (!o || o->prec == 0 || o->prec < minp)
             return l;
         p += strlen(o->s);
+        if (strcmp(o->s, "..") == 0 && p < end && *p == ']') { /* a[lo..]: to the end */
+            l = list2("..", l, 0, line, col);
+            continue;
+        }
         if (at_end_of_item())
             rerr("an operand expected after the operator");
         r = binary(o->right ? o->prec : o->prec + 1);
