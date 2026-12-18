@@ -99,33 +99,116 @@ push p v =
 pop p =
   p.n -= 1
   p.p[p.n]
-# reading: rdi, rdf a number from stdin (0 at its end, and eof is then 1); rdl a line, a new []u8 without its \n
-ext scanf:i32 f:*u8 ...
+# reading stdin, through a buffer of std's (so not to be mixed with getchar or scanf): rdc a byte (-1 at its end);
+# rdi, rdf a number (0 at its end, and eof is then 1); rdw a word (a new []u8, empty at the end; what ends it is left, as
+# scanf leaves it);
+# rdl a line, a new []u8 without its \n; rda all of it, a new []u8
+ext read:i64 fd:i32 b:*u8 n:u64
 eof = 0
-rdi =
-  x = 0
-  ? scanf("%ld" &x) != 1: eof = 1
-  x
-rdf =
-  x = 0.0
-  ? scanf("%lf" &x) != 1: eof = 1
-  x
+ib:[]u8
+ip = 0
+ie = 0
+ifl =
+  ? !ib.n:
+    ib.p = malloc 65536
+    ib.n = 65536
+  ip = 0
+  ie = read(0 ib.p 65536)
+  ? ie < 0: ie = 0
+  ie
+rdc =
+  ? ip == ie && !ifl: ^ -1
+  ip += 1
+  ib[ip-1]:i32
+wb:[64]u8
+rwb =
+  c = rdc
+  @ c == ' ' || c == 10 || c == 9 || c == 13: c = rdc
+  n = 0
+  @ c != -1 && c != ' ' && c != 10 && c != 9 && c != 13
+    ? n < 63:
+      wb[n] = c:u8
+      n += 1
+    c = rdc
+  ? c != -1: ip -= 1
+  ? !n: eof = 1
+  wb[0..n]
+rdw = cat(rwb "")
+rdi = pi(rwb)
+rdf = pf(rwb)
 rdl =
   s:[]u8
-  c = getchar
-  @ c != 10 && c != -1
-    push &s c:u8
-    c = getchar
-  ? c == -1 && s.n == 0: eof = 1
+  @ 1
+    ? ip == ie && !ifl:
+      ? !s.n: eof = 1
+      ^s
+    e = ip
+    @ e < ie && ib[e] != 10: e += 1
+    s = cat(s ib[ip..e])
+    ? e < ie:
+      ip = e+1
+      ^s
+    ip = ie
   s
-# rda: all of stdin, a new []u8; sp s: the words of s (between spaces, tabs, newlines), slices of s
 rda =
+  c = 65536 + ie - ip
   s:[]u8
-  c = getchar
-  @ c != -1
-    push &s c:u8
-    c = getchar
+  s.p = malloc c
+  s.n = ie - ip
+  memcpy s.p ib.p+ip s.n
+  ip = ie
+  @ 1
+    ? s.n + 65536 > c:
+      c *= 2
+      s.p = realloc s.p c
+    k = read(0 s.p+s.n 65536)
+    ? k <= 0: ^s
+    s.n += k
   s
+# rf p: the bytes of the file p, a new []u8 (empty, and eof 1, when it cannot be read); wf p s: s's bytes into the
+# file p, made or emptied (1 when all of them went); cz s: s with a 0 after it, for C (new)
+ext open:i32 p:*u8 f:i32 ...
+ext close:i32 fd:i32
+ext write:i64 fd:i32 b:*u8 n:u64
+cz s:[]u8 =
+  r = mk u8 s.n+1
+  memcpy r.p s.p s.n
+  r
+rf p:[]u8 =
+  z = cz(p)
+  f = open(z.p 0)
+  free z.p
+  s:[]u8
+  ? f < 0:
+    eof = 1
+    ^s
+  c = 65536
+  s.p = malloc c
+  @ 1
+    ? s.n + 65536 > c:
+      c *= 2
+      s.p = realloc s.p c
+    k = read(f s.p+s.n 65536)
+    ? k <= 0:
+      close f
+      ^s
+    s.n += k
+  s
+wf p:[]u8 s:[]u8 =
+  z = cz(p)
+  f = open(z.p 577 420)
+  free z.p
+  ? f < 0: ^0
+  a = 0
+  @ a < s.n
+    k = write(f s.p+a s.n-a)
+    ? k <= 0:
+      close f
+      ^0
+    a += k
+  close f
+  1
+# sp s: the words of s (between spaces, tabs, newlines), slices of s
 sp s =
   r = (&s)[0..0]
   r.p = 0

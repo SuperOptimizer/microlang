@@ -584,7 +584,7 @@ void ml_undefined(const char *name)
         if (d < bd)
             bd = d, best = keywords[k];
     }
-    if (best && bd / 4 <= lim)
+    if (best && (bd / 4 <= 1 || (bd / 4 <= lim && bd % 4 < 2))) /* (two apart: of the same first letter) */
         ml_error(f->call1, "'%s' is not defined: '%s'?", name, best);
     ml_error(f->call1, "'%s' is not defined (nor a function of C's)", name);
 }

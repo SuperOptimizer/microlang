@@ -261,8 +261,10 @@ macro `sw a b`. They take slices; an array given to an untyped parameter is a sl
 `pop(&s)` grow and shrink a slice (start with `s:[]T`, or push to a new name: `@ w ws: push &ls w.n` makes `ls` a
 `[]i`), any slice of memory from malloc (`mk`, `tab`, `fm` ...; not of an array or a literal): when its block
 has no room it is made twice as long. `sum` of an element-wise expression makes no slice: `sum(a*b)` is one loop. `rdi`, `rdf` read a
-number from stdin, `rdl` a line as a new `[]u8`, `rda` all of stdin, `ls` its lines (`@ l ls: ...`); `eof` is 1
-once input ran out. Text is `[]u8`: `cs p` makes one of a C string, `sp s` splits it at blanks and `sc s c` at
+number from stdin, `rdw` a word, `rdc` a byte (-1 at the end), `rdl` a line as a new `[]u8`, `rda` all of stdin, `ls`
+its lines (`@ l ls: ...`); `eof` is 1 once input ran out. They read through std's own buffer (`read(0)`), so a
+program uses them, not `getchar` or `scanf`, as it would mix them. `rf p` is the bytes of the file p, a new `[]u8`;
+`wf p s` writes s to the file p (1 when it went); `cz s` is s with a 0 after it for C (`remove cz(p).p`). Text is `[]u8`: `cs p` makes one of a C string, `sp s` splits it at blanks and `sc s c` at
 each `c` (slices of it), `pi s` and `pf s` read the number it begins with, `eq a b` and `cat a b` compare and join
 any two slices. `has`, `dl`, `ks` (the keys, a new slice), `top` are for maps.
 
