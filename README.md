@@ -274,7 +274,8 @@ any two slices. `has`, `dl`, `ks` (the keys, a new slice), `top` are for maps.
 **C.** `ext` declares any C function; `printf puts putchar getchar malloc calloc realloc free memcpy memset memcmp
 strlen strcmp atoi atol exit abs sqrt sin cos exp log pow fabs floor` are already declared, and a program's own
 `ext` of the same name replaces those. A call of an undeclared function is a call of C's that returns an `i32`, as
-in C89. Programs are linked with the C library and `-lm`.
+in C89. Programs are linked with the C library and `-lm`; when linking finds no such function, the error is at the
+call, with the nearest name ml knows (`'summ' is not defined: 'sum'?`).
 
 ## Example
 

@@ -472,7 +472,7 @@ int main(int argc, char **argv)
     sprintf(obj_path, "%s.ml%d.o", out ? out : in, os_getpid());
     os_write_file(obj_path, b.p, b.len, 0);
     {
-        size_t n = strlen(mcc) * 2 + strlen(obj_path) * 2 + 160;
+        size_t n = strlen(mcc) * 2 + strlen(obj_path) * 3 + 180;
         char *exe = 0;
         if (run_it) {
             exe = (char *)xmalloc(strlen(obj_path) + 8);
@@ -493,11 +493,36 @@ int main(int argc, char **argv)
             free(dir);
         } else
             sprintf(cmd, "'%s' '%s' -o '%s' -lm", mcc, obj_path, exe ? exe : out);
+        sprintf(cmd + strlen(cmd), " 2>'%s.err'", obj_path);
         k = run(cmd);
         remove(obj_path);
+        sprintf(cmd, "%s.err", obj_path);
         if (k != 0) {
+            /* the linker's words, unless what it found missing is a function ml took for C's: then where it is called */
+            size_t elen = 0;
+            u8 *err = os_read_file(cmd, &elen);
+            const char *u = "undefined reference to `";
+            char *p = err ? strstr((char *)err, u) : 0;
+            remove(cmd);
+            if (p) {
+                char name[256], *q = p + strlen(u);
+                size_t m = 0;
+                while (*q && *q != '\'' && m < sizeof name - 1)
+                    name[m++] = *q++;
+                name[m] = 0;
+                ml_undefined(name);
+            }
+            if (err)
+                fwrite(err, 1, elen, stderr);
             fprintf(stderr, "ml: linking failed\n");
             return 1;
+        }
+        {
+            size_t elen = 0;
+            u8 *err = os_read_file(cmd, &elen);
+            if (err)
+                fwrite(err, 1, elen, stderr); /* (warnings) */
+            remove(cmd);
         }
         if (run_it) {
             Buf c;

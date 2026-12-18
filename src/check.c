@@ -527,6 +527,60 @@ static int is_keyword(u32 sym)
     return 0;
 }
 
+/* how far apart two names are: edits of one letter (Levenshtein), at most 3 */
+static int name_dist(const char *a, const char *b)
+{
+    int d[33][33], i, j, la = (int)strlen(a), lb = (int)strlen(b);
+    if (la > 32 || lb > 32 || la - lb > 3 || lb - la > 3)
+        return 99;
+    for (i = 0; i <= la; i++)
+        d[i][0] = i;
+    for (j = 0; j <= lb; j++)
+        d[0][j] = j;
+    for (i = 1; i <= la; i++)
+        for (j = 1; j <= lb; j++) {
+            int m = d[i - 1][j - 1] + (a[i - 1] != b[j - 1]);
+            if (d[i - 1][j] + 1 < m)
+                m = d[i - 1][j] + 1;
+            if (d[i][j - 1] + 1 < m)
+                m = d[i][j - 1] + 1;
+            if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] && d[i - 2][j - 2] + 1 < m)
+                m = d[i - 2][j - 2] + 1; /* two letters swapped */
+            d[i][j] = m;
+        }
+    return d[la][lb];
+}
+
+void ml_undefined(const char *name)
+{
+    Fn *f, *g;
+    const char *best = 0;
+    int bd = 99, k, lim = strlen(name) <= 3 ? 1 : 2;
+    for (f = fns; f; f = f->next)
+        if (f->ext && f->call1 && strcmp(intern_str(f->name), name) == 0)
+            break;
+    if (!f)
+        return;
+    for (g = fns; g; g = g->next) {
+        const char *s = intern_str(g->name);
+        int d;
+        if (g->call1 || g->lambda || g->of || s[0] == '_' || g->file == 0)
+            continue;
+        /* (of two as near: the one of the same first letter, then of the file calling it) */
+        d = name_dist(name, s) * 4 + (s[0] != name[0]) * 2 + (g->file != f->call1->file);
+        if (d < bd)
+            bd = d, best = s;
+    }
+    for (k = 0; keywords[k]; k++) {
+        int d = name_dist(name, keywords[k]) * 4 + (keywords[k][0] != name[0]) * 2 + 1;
+        if (d < bd)
+            bd = d, best = keywords[k];
+    }
+    if (best && bd / 4 <= lim)
+        ml_error(f->call1, "'%s' is not defined: '%s'?", name, best);
+    ml_error(f->call1, "'%s' is not defined (nor a function of C's)", name);
+}
+
 /* ---- expressions ---- */
 
 typedef struct Cx {
@@ -866,6 +920,7 @@ static Ty *chk_call(Cx *c, Node *n)
         f->ext = f->variadic = 1;
         f->ret = t_i32;
         f->state = 2;
+        f->call1 = n->kid[0];
         f->next = fns;
         fns = f;
     }

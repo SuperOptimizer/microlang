@@ -84,6 +84,7 @@ extern u32 ml_nfiles, ml_cur_file;
 extern u8 ml_deps[256][32]; /* ml_deps[a] has bit b: file a uses file b (or uses what uses it): it sees b's globals */
 void ml_error(Node *at, const char *fmt, ...);
 void ml_error_lc(u32 line, u32 col, const char *fmt, ...);
+void ml_undefined(const char *name); /* check.c: linking found no name: the error at its call, if it was one */
 
 /* read.c: the surface syntax to nodes. Returns the top-level forms in a list. */
 Node *ml_read(const char *text, size_t len);
@@ -141,6 +142,7 @@ struct Fn {
     u8 esc;      /* a lambda (the one written) that outlives the function it is made in: its env is malloc'd */
     u8 sym_done; /* generator: its code is made, or being made */
     u32 sym;     /* object symbol */
+    Node *call1; /* a C function not declared: its first call (where linking's 'undefined' is reported) */
     Fn *next;
 };
 extern Fn *fns;
