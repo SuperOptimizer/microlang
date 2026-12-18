@@ -538,6 +538,7 @@ static Ty *elementwise(Cx *c, Node *n, const char *h, int inplace);
 static int ew_of(Cx *c, Node *e);
 static Fn *ew_fn(Cx *c, Node *e);
 static int ew_ix(Node *e);
+static int is_text(Cx *c, Node *n);
 static int ew_form(Cx *c, Node *e);
 static Ty *ew_sum(Cx *c, Node *n);
 static void map_decl(Cx *c, Node *l, Node *r);
@@ -1395,6 +1396,12 @@ static Ty *chk_list(Cx *c, Node *n)
         chk(c, l);
         if (!is_lvalue(l))
             ml_error(l, "this cannot be assigned");
+        if (strcmp(h, "+=") == 0 && l->ty == ty_slice(t_u8) && (r->k == N_STR || chk(c, r) == ty_slice(t_u8))) {
+            /* s += t of text: s = s + t */
+            n->kid[0] = node_sym("=", n->line, n->col);
+            n->kid[2] = form(n, "_cat", node_copy(l), r);
+            return chk(c, n);
+        }
         if (l->ty->slice) /* (r not checked first: it is fused into the loop) */
             return elementwise(c, n, h, 1);
         chk(c, r);
@@ -1514,6 +1521,16 @@ static Ty *chk_list(Cx *c, Node *n)
         int lit;
         if (na > 2 && (strcmp(h, "-") == 0 || strcmp(h, "/") == 0 || strcmp(h, "%") == 0 || h[0] == '<' || h[0] == '>'))
             ml_error(n, "'%s' takes two operands", h);
+        if (h[0] == '+' && is_text(c, n)) { /* a + b + ... of text: joined, (_cat (_cat a b) ...) */
+            while (n->n > 3) {
+                n->kid[1] = form(n, "_cat", n->kid[1], n->kid[2]);
+                for (k = 2; k + 1 < n->n; k++)
+                    n->kid[k] = n->kid[k + 1];
+                n->n--;
+            }
+            n->kid[0] = node_sym("_cat", n->line, n->col);
+            return chk(c, n);
+        }
         if (ew_of(c, n)) /* element by element */
             return elementwise(c, n, h, 0);
         chk(c, n->kid[1]);
@@ -1774,6 +1791,8 @@ static int ew_of(Cx *c, Node *e)
     Fn *f;
     u32 k;
     if (ew_op(head(e)) && e->n >= 2) {
+        if (strcmp(head(e), "+") == 0 && e->n >= 3 && is_text(c, e)) /* (text joined) */
+            return 0;
         for (k = 1; k < e->n; k++) /* (an operation within is looked into, not checked: checked, it would be made a slice) */
             if ((ew_form(c, e->kid[k]) && ew_of(c, e->kid[k])) || chk(c, e->kid[k])->slice) /* (not element-wise: checked as it is) */
                 return 1;
@@ -1941,6 +1960,16 @@ static Ty *elementwise(Cx *c, Node *n, const char *h, int inplace)
     node_add(d, x);
     *n = *d;
     return chk(c, n);
+}
+
+/* whether every operand of n is text: a []u8, or a string */
+static int is_text(Cx *c, Node *n)
+{
+    u32 k;
+    for (k = 1; k < n->n; k++)
+        if (n->kid[k]->k != N_STR && chk(c, n->kid[k]) != ty_slice(t_u8))
+            return 0;
+    return 1;
 }
 
 /* sum(e), e element by element (std's sum): no slice made, the elements added as they come:

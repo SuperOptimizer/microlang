@@ -171,7 +171,8 @@ wanted, and a `*u8` to C; a variable given one (`s = "hi"`) is a `[]u8`. A `[]u8
 literal's bytes end in a 0; others' need not), and a `*u8` (a C string) becomes a `[]u8` where one is wanted, as
 long as `strlen` says. A literal's bytes cannot be changed. `hs x` hashes a number or what a slice holds (a `u64`).
 
-`+ - * / % & | ^ << >>` with a slice (of numbers) on either side work element by element, a number on the other side
+Text joins with `+`: `a + ", " + b` is a new `[]u8` (and `s += t` makes s that), as `cat` would. Otherwise `+ - * / % & | ^ << >>`
+with a slice (of numbers) on either side work element by element, a number on the other side
 standing for each element: `a*b + 1` is a new slice (`mk`, of the shorter's length), `-s` is `0 - s`, and `s += t`,
 `s *= 2` ... change `s` in place. A slice of slices (a matrix, `tab 3 \i: tab(4 \j: i+j)`) is done row by row, its
 elements paired by their first index (`m + v` adds v[i] to row i). A whole expression is one loop, as one would write it (so mcc vectorises it),

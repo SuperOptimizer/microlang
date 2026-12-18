@@ -69,6 +69,15 @@ static const char *const prelude[] = {
     "  x = (x ^ (x>>27)) * 0x94d049bb133111eb",
     "  x ^ (x>>31)",
     "_cs p:*u8 = p[0..strlen(p)]", /* a *u8 where a []u8 is wanted */
+    /* a + b of text: the two joined, new (one more byte, a 0, after them: C can take it) */
+    "_cat a:[]u8 b:[]u8 =",
+    "  s = a",
+    "  s.p = malloc a.n+b.n+1",
+    "  memcpy s.p a.p a.n",
+    "  memcpy s.p+a.n b.p b.n",
+    "  s.n = a.n+b.n",
+    "  s.p[s.n] = 0",
+    "  s",
     "_eqs a b = a.n == b.n && memcmp(a.p b.p a.n*sz(a[0])) == 0",
     /* < > <= >= of slices: (_cmp a b) against 0, element by element, then the shorter first */
     "_cmp a b =",
