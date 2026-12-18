@@ -1,7 +1,7 @@
 @ l ls
-  f = sc(l ',')
-  s[f[1]] += pf(f[2])
-  c[f[1]] += 1
+  [_ g x] = sc(l ',')
+  s[g] += pf(x)
+  c[g] += 1
 k = ks(s)
 sort k
 @ g k: pr g s[g]/c[g]
