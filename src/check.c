@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 #include "ml.h"
 
 /* ---- types ---- */
@@ -539,6 +540,7 @@ static int ew_of(Cx *c, Node *e);
 static Fn *ew_fn(Cx *c, Node *e);
 static int ew_ix(Node *e);
 static int is_text(Cx *c, Node *n);
+static Ty *destructure(Cx *c, Node *n);
 static Ty *num_rec(Ty *t);
 static Ty *rec_arith(Cx *c, Node *n, const char *h);
 static int ew_form(Cx *c, Node *e);
@@ -1364,6 +1366,10 @@ static Ty *chk_list(Cx *c, Node *n)
     /* ---- assignment and declarations ---- */
     if (strcmp(h, "=") == 0 && na == 2) {
         Node *l = n->kid[1], *r = n->kid[2];
+        if (l->k == N_LIST && l->n >= 1 && (is_sym(l->kid[0], "ar") || (l->kid[0]->k == N_SYM && !l->kid[0]->op &&
+                                             (isalpha((u8)intern_str(l->kid[0]->sym)[0]) || intern_str(l->kid[0]->sym)[0] == '_') &&
+                                             !fn_find(l->kid[0]->sym) && !rec_find(l->kid[0]->sym) && !is_keyword(l->kid[0]->sym))))
+            return destructure(c, n);
         map_decl(c, l, r);
         if (l->k == N_SYM && !lookup(c->fn, l->sym)) {
             if (is_keyword(l->sym))
@@ -2042,6 +2048,39 @@ static Ty *rec_arith(Cx *c, Node *n, const char *h)
     node_add(d, r);
     *n = *d;
     return chk(c, n);
+}
+
+/* [a b c] = e (or a b c = e in a function): e once, then a = e[0], b = e[1] ... of a slice or an array, or its
+   fields in order of a record; _ takes nothing */
+static Ty *destructure(Cx *c, Node *n)
+{
+    Node *l = n->kid[1], *e = n->kid[2], *d = form(n, "do", 0, 0), *x;
+    u32 k = ew_count++, j, from = is_sym(l->kid[0], "ar") ? 1 : 0;
+    Ty *t = chk(c, e), *at = node_aty(e);
+    int rec = t->k == K_REC && !t->slice && !t->map && !t->lam;
+    need_value(e);
+    if (!rec && !t->slice && at->k != K_ARR)
+        ml_error(e, "[a b] = e takes a slice, an array or a record, not %s", tyname(t));
+    if (rec && l->n - from > t->nf)
+        ml_error(n, "%s has %lu field%s", tyname(t), (unsigned long)t->nf, t->nf == 1 ? "" : "s");
+    if (at->k == K_ARR && l->n - from > at->n)
+        ml_error(n, "%s has %lu element%s", tyname(at), (unsigned long)at->n, at->n == 1 ? "" : "s");
+    node_add(d, form(n, "=", ew_sym(n, "_d%u", k), at->k == K_ARR && e->k != N_LIST ? e : e));
+    for (j = from; j < l->n; j++) {
+        if (is_sym(l->kid[j], "_"))
+            continue;
+        if (rec)
+            x = form(n, ".", ew_sym(n, "_d%u", k), node_sym(intern_str(t->fname[j - from]), n->line, n->col));
+        else {
+            Node *i = node_new(N_INT, n->line, n->col);
+            i->i = j - from;
+            x = form(n, "[]", ew_sym(n, "_d%u", k), i);
+        }
+        node_add(d, form(n, "=", l->kid[j], x));
+    }
+    *n = *d;
+    chk(c, n);
+    return set(n, t_void, 0);
 }
 
 /* whether every operand of n is text: a []u8, or a string */
