@@ -72,8 +72,12 @@ void ml_error_lc(u32 line, u32 col, const char *fmt, ...)
     vfprintf(stderr, fmt, ap);
     va_end(ap);
     fputc('\n', stderr);
+    if (ml_error_more)
+        ml_error_more();
     exit(1);
 }
+
+void (*ml_error_more)(void);
 
 void ml_error(Node *at, const char *fmt, ...)
 {
@@ -84,6 +88,8 @@ void ml_error(Node *at, const char *fmt, ...)
     vfprintf(stderr, fmt, ap);
     va_end(ap);
     fputc('\n', stderr);
+    if (ml_error_more)
+        ml_error_more();
     exit(1);
 }
 

@@ -518,6 +518,14 @@ static const char *const keywords[] = {"fn", "ext", "do", "?", "@", "^", "br", "
 /* in a kernel: threadIdx, blockIdx, blockDim, gridDim (x y z each), and i = blockIdx * blockDim + threadIdx */
 static const char *const specials[] = {"tx", "ty", "tz", "bx", "by", "bz", "dx", "dy", "dz", "gx", "gy", "gz", "ix", "iy", "iz", 0};
 
+/* a function a new variable of its name would hide: not one of a library's (std's all, top ...), which the
+   program's own variables may take the name of, as x = ... does */
+static int fn_here(u32 sym)
+{
+    Fn *f = fn_find(sym);
+    return f && (f->file <= 1 || f->file == fn_file);
+}
+
 static int is_keyword(u32 sym)
 {
     int k;
@@ -864,6 +872,7 @@ static Fn *instance_of(Fn *f, Ty **ts, Node *at)
     g->kernel = f->kernel;
     g->outer = f->outer;
     g->of = f;
+    g->made_at = at;
     declare_params(g, d->kid[2], 0, 0);
     for (k = 0; k < f->nparams; k++) {
         Var *v;
@@ -1370,6 +1379,14 @@ static Ty *chk_list(Cx *c, Node *n)
         /* r.x, and p.x through a pointer to a record */
         Ty *t = chk(c, n->kid[1]), *ft;
         int fi;
+        if (node_aty(n->kid[1])->k == K_ARR && is_sym(n->kid[2], "n")) { /* a.n of an array: its length, a constant */
+            u32 len = node_aty(n->kid[1])->n;
+            n->k = N_INT;
+            n->i = len;
+            n->n = 0;
+            n->op = 0;
+            return chk(c, n);
+        }
         if (t->k == K_PTR && t->b->k == K_REC)
             t = t->b;
         if (t->k != K_REC)
@@ -1740,7 +1757,7 @@ static Ty *chk_list(Cx *c, Node *n)
         }
     }
     if (strcmp(h, "push") == 0 && na == 2 && head(n->kid[1]) && strcmp(head(n->kid[1]), "&") == 0 && n->kid[1]->n == 2 &&
-        n->kid[1]->kid[1]->k == N_SYM && !lookup(c->fn, n->kid[1]->kid[1]->sym) && !fn_find(n->kid[1]->kid[1]->sym) &&
+        n->kid[1]->kid[1]->k == N_SYM && !lookup(c->fn, n->kid[1]->kid[1]->sym) && !fn_here(n->kid[1]->kid[1]->sym) &&
         !is_keyword(n->kid[1]->kid[1]->sym)) { /* push &s x, s a new name: s is made a []T, T x's type, empty */
         Node *x = n->kid[2];
         chk(c, x);
@@ -1752,7 +1769,7 @@ static Ty *chk_list(Cx *c, Node *n)
         head(n->kid[1]->kid[1]) && strcmp(head(n->kid[1]->kid[1]), "[]") == 0 && n->kid[1]->kid[1]->n == 3) {
         /* push &d[k] x, d a new name: d is made a map of k's type to []T, T x's type */
         Node *l = n->kid[1]->kid[1], *d = l->kid[1], *key = l->kid[2], *x = n->kid[2];
-        if (d->k == N_SYM && !lookup(c->fn, d->sym) && !fn_find(d->sym) && !is_keyword(d->sym) &&
+        if (d->k == N_SYM && !lookup(c->fn, d->sym) && !fn_here(d->sym) && !is_keyword(d->sym) &&
             !(head(key) && strcmp(head(key), "..") == 0)) {
             Ty *kt, *xt;
             chk(c, key);
@@ -1826,7 +1843,7 @@ static void map_decl(Cx *c, Node *l, Node *r)
         return;
     d = l->kid[1];
     k = l->kid[2];
-    if (lookup(c->fn, d->sym) || fn_find(d->sym) || rec_find(d->sym) || is_keyword(d->sym) || (head(k) && strcmp(head(k), "..") == 0))
+    if (lookup(c->fn, d->sym) || fn_here(d->sym) || rec_find(d->sym) || is_keyword(d->sym) || (head(k) && strcmp(head(k), "..") == 0))
         return;
     chk(c, k);
     chk(c, r);
@@ -2232,6 +2249,25 @@ static Ty *chk(Cx *c, Node *n)
 
 /* ---- functions ---- */
 
+/* the functions being checked, innermost last: an error in a copy of a generic function says which call made it */
+static Fn *checking[256];
+static u32 nchecking;
+
+static void error_more(void)
+{
+    u32 k, said = 0;
+    for (k = nchecking; k-- > 0 && said < 4;) {
+        Fn *f = checking[k];
+        Node *a = f->made_at;
+        if (!f->of || !a)
+            continue;
+        fprintf(stderr, "%s:%lu:%lu: note: in %s%s%s, for this call\n", ml_files[a->file] ? ml_files[a->file] : src_name,
+                (unsigned long)a->line, (unsigned long)a->col, f->lambda ? "a lambda" : "'",
+                f->lambda ? "" : intern_str(f->of->name), f->lambda ? "" : "'");
+        said++;
+    }
+}
+
 static void check_fn(Fn *f)
 {
     Cx c;
@@ -2243,6 +2279,10 @@ static void check_fn(Fn *f)
     memset(&c, 0, sizeof c);
     c.fn = f;
     f->state = 1;
+    ml_error_more = error_more;
+    if (nchecking < 256)
+        checking[nchecking] = f;
+    nchecking++;
     fn_file = d->file;
     ml_cur_file = d->file; /* (what the checker makes is of the function's file, in its errors) */
     for (k = 3; k < d->n; k++) {
@@ -2261,6 +2301,7 @@ static void check_fn(Fn *f)
         f->ret = is_main ? t_i32 : t ? t : t_void;
     }
     f->state = 2;
+    nchecking--;
     fn_file = file;
     ml_cur_file = file == 0xffff ? 0 : file;
 }

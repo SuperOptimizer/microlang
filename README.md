@@ -112,7 +112,8 @@ ceremony.
 another type. A function sees the globals of its own file and of the files that file uses, not of the files
 that use it: a library's `i` or `n` is its own local whatever globals the program has, while a program reads and
 sets std's `eof`. Functions are found the same way: a program may define its own `push` or `sum`; its
-calls are of its own, std's of std's.
+calls are of its own, std's of std's. A new variable may take a library function's name (`all`, `top`), however
+it is made (`x = ...`, `push &x v`, `x[k] = v`).
 
 **Forms.**
 
@@ -167,7 +168,7 @@ Names in the template that end in `_` are new at each expansion, so temporaries 
 
 **Slices.** `[]T` is `{p:*T n:i64}`: `a[lo..hi]` slices an array, a pointer or a slice (`a[lo..]` to its end, `a[..hi]`
 from 0; of a slice or an array a literal below 0 counts from the end: `s[-1]`, `s[1..-1]`), `a[]` is all of an array,
-`s[i]` indexes, `s.n` and `s.p` are its length and pointer. An array passed or assigned where a slice is wanted
+`s[i]` indexes, `s.n` and `s.p` are its length and pointer (an array's `a.n` is its length, a constant). An array passed or assigned where a slice is wanted
 becomes a slice of all of it. `pr` prints a slice or an array as `[1 2 3]`, and a `[]u8` as its text. There are
 no bounds checks, but with `-g` an index of a slice or an array is checked: out of it, the program prints
 `file:line:col: index i is not below n` and aborts (in a debugger, it stops there). `==`, `!=`, `<` ... of slices and arrays compare what they hold, element by element (`<` puts

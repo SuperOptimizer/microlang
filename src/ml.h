@@ -83,6 +83,7 @@ extern const char *ml_files[256]; /* the files read: the program's, and what it 
 extern u32 ml_nfiles, ml_cur_file;
 extern u8 ml_deps[256][32]; /* ml_deps[a] has bit b: file a uses file b (or uses what uses it): it sees b's globals */
 void ml_error(Node *at, const char *fmt, ...);
+extern void (*ml_error_more)(void); /* the checker: where the function the error is in was called from */
 void ml_error_lc(u32 line, u32 col, const char *fmt, ...);
 void ml_undefined(const char *name); /* check.c: linking found no name: the error at its call, if it was one */
 
@@ -142,6 +143,7 @@ struct Fn {
     u8 esc;      /* a lambda (the one written) that outlives the function it is made in: its env is malloc'd */
     u8 sym_done; /* generator: its code is made, or being made */
     u32 sym;     /* object symbol */
+    Node *made_at; /* a copy of a generic function or lambda: the call it was made for */
     Node *call1; /* a C function not declared: its first call (where linking's 'undefined' is reported) */
     Fn *next;
 };
