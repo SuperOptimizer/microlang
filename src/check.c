@@ -1867,7 +1867,7 @@ static Node *ew_bind(Cx *c, Node *e, Node *d)
 /* a number, or a slice of them (of slices of them ...): rows of a matrix are slices */
 static int ew_num(Ty *t)
 {
-    return ty_isnum(t) || (t->slice && ew_num(t->b));
+    return ty_isnum(t) || num_rec(t) || (t->slice && ew_num(t->b));
 }
 
 /* the type of a op b's elements: a slice's are its rows' made again (a shift: a's numbers) */
@@ -1875,6 +1875,8 @@ static Ty *ew_unify(Ty *a, int la, Ty *b, int lb, int shift)
 {
     if (a->slice || b->slice)
         return ty_slice(ew_unify(a->slice ? a->b : a, a->slice ? 0 : la, b->slice ? b->b : b, b->slice ? 0 : lb, shift));
+    if (num_rec(a) || num_rec(b)) /* (records of numbers: field by field) */
+        return num_rec(a) ? a : b;
     return shift ? a : ty_unify(a, la, b, lb);
 }
 
@@ -1936,7 +1938,7 @@ static Node *ew_elem(Cx *c, Node *e, Node *d, u32 k, Node **len, Ty **t, int *li
     s = ew_bind(c, e, d);
     te = e->ty;
     if (!te->slice) {
-        if (!ty_isnum(te))
+        if (!ty_isnum(te) && !num_rec(te))
             ml_error(e, "element by element with %s", tyname(te));
         *t = te;
         *lit = e->lit;

@@ -139,7 +139,8 @@ A bare name of a zero-parameter function is a call (`hi` is `hi()`), as are `br`
 
 **Records.** `rec V x:f y:f` lays out fields as C would. `V(1 2)` makes one (fields left out are 0), `v.x`
 reads and writes a field, through a pointer too (`p.x` for `p:*V`), `w = v` copies. `+ - * / %` of records of
-numbers work field by field, a number standing for every field: `(a + b)/2`, `p += V(0 0 1)`. Records are passed by
+numbers work field by field, a number standing for every field: `(a + b)/2`, `p += V(0 0 1)`; so do slices of
+them, element by element (`ps += vs*dt`). Records are passed by
 address (the callee copies) and returned through a hidden first argument, so they do not cross into C by value.
 `pr` prints one as `{1 2}`.
 
