@@ -597,6 +597,7 @@ typedef struct Cx {
 } Cx;
 
 static Ty *chk(Cx *c, Node *n);
+static Node *ty_node(Node *at, Ty *t);
 static Ty *elementwise(Cx *c, Node *n, const char *h, int inplace);
 static int ew_of(Cx *c, Node *e);
 static Fn *ew_fn(Cx *c, Node *e);
@@ -1023,6 +1024,30 @@ static Ty *chk_list(Cx *c, Node *n)
             Node *v = n->kid[k <= na ? k : na];
             t = t ? ty_unify(t, lit, v->ty, v->lit) : v->ty;
             lit = lit && v->lit;
+        }
+        if (t->k == K_VOID) { /* a record, and 0 for the record of zeros: ? s.n s[0] 0 */
+            Ty *r = 0;
+            int ok = 1;
+            for (k = 2; k <= na + 1; k += 2) {
+                Node *v = n->kid[k <= na ? k : na];
+                if (v->ty->k == K_REC && (!r || r == v->ty))
+                    r = v->ty;
+                else if (!(v->k == N_INT && v->i == 0))
+                    ok = 0;
+            }
+            if (r && ok) {
+                for (k = 2; k <= na + 1; k += 2) {
+                    Node *v = n->kid[k <= na ? k : na];
+                    if (v->k == N_INT) {
+                        v->k = N_LIST;
+                        v->n = 0;
+                        v->kid = 0;
+                        node_add(v, ty_node(v, r));
+                        chk(c, v);
+                    }
+                }
+                t = r;
+            }
         }
         return set(n, t, lit && t->k != K_VOID);
     }
