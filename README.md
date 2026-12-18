@@ -179,11 +179,14 @@ literal's bytes end in a 0; others' need not), and a `*u8` (a C string) becomes 
 long as `strlen` says. A literal's bytes cannot be changed. `hs x` hashes a number or what a slice holds (a `u64`).
 
 Text joins with `+`: `a + ", " + b` is a new `[]u8` (and `s += t` makes s that), as `cat` would. Otherwise `+ - * / % & | ^ << >>`
-with a slice (of numbers) on either side work element by element, a number on the other side
+with a slice or an array (of numbers) on either side work element by element (an array as a slice of all of it; `&a` is
+still its address), a number on the other side
 standing for each element: `a*b + 1` is a new slice (`mk`, of the shorter's length), `-s` is `0 - s`, and `s += t`,
 `s *= 2` ... change `s` in place. A slice of slices (a matrix, `tab 3 \i: tab(4 \j: i+j)`) is done row by row, its
 elements paired by their first index (`m + v` adds v[i] to row i). A whole expression is one loop, as one would write it (so mcc vectorises it),
-its numbers evaluated once: `(a*b + c) / 2` makes one slice, `s += t*k` none; `sum(a*b)` is a dot product.
+its numbers evaluated once: `(a*b + c) / 2` makes one slice, `s += t*k` none; `sum(a*b)` is a dot product. `sum` of
+integers smaller than 64 bits adds them up in an `i64`. Bytes of one type are another's through a pointer:
+`(b.p:*u16)[0..b.n/2]` (`rf` a file of `u16`s, `wf` writes any slice's bytes).
 A function whose parameters are all typed, called with a slice of what a parameter takes, is called for each
 element, into a new slice, the same way: `sqrt(v)`, `pf(ls)` (the numbers on stdin's lines), `cl(a*3 a 20)`
 (slices side by side, numbers for every element), `exp(v - mx(v))`. `s[I]`, I a slice or an array of indices, is a new slice of

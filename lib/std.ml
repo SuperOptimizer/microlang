@@ -6,7 +6,8 @@ fold s acc f =
   @ x s: acc = f(acc x)
   acc
 sum s =
-  t = ? s.n s[0] 0
+  z:i64
+  t = ? s.n s[0]+z 0
   @ i 1..s.n: t += s[i]
   t
 mn s =
@@ -165,8 +166,8 @@ rda =
     ? k <= 0: ^s
     s.n += k
   s
-# rf p: the bytes of the file p, a new []u8 (empty, and eof 1, when it cannot be read); wf p s: s's bytes into the
-# file p, made or emptied (1 when all of them went); cz s: s with a 0 after it, for C (new)
+# rf p: the bytes of the file p, a new []u8 (empty, and eof 1, when it cannot be read); wf p s: the bytes of s (a slice of anything) into
+# the file p, made or emptied (1 when all of them went); cz s: s with a 0 after it, for C (new)
 ext open:i32 p:*u8 f:i32 ...
 ext close:i32 fd:i32
 ext write:i64 fd:i32 b:*u8 n:u64
@@ -194,14 +195,16 @@ rf p:[]u8 =
       ^s
     s.n += k
   s
-wf p:[]u8 s:[]u8 =
+wf p:[]u8 s =
   z = cz(p)
   f = open(z.p 577 420)
   free z.p
   ? f < 0: ^0
+  b = s.p:*u8
+  n = s.n*sz(s[0])
   a = 0
-  @ a < s.n
-    k = write(f s.p+a s.n-a)
+  @ a < n
+    k = write(f b+a n-a)
     ? k <= 0:
       close f
       ^0

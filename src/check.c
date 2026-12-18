@@ -1508,6 +1508,8 @@ static Ty *chk_list(Cx *c, Node *n)
         Node *l = n->kid[1], *r = n->kid[2];
         map_decl(c, l, r);
         chk(c, l);
+        if (l->k != N_STR && node_aty(l)->k == K_ARR && strchr("+-*/%&|^<>", h[0])) /* a op= e of an array: of each element */
+            return elementwise(c, n, h, 1);
         if (!is_lvalue(l))
             ml_error(l, "this cannot be assigned");
         if (strcmp(h, "+=") == 0 && l->ty == ty_slice(t_u8) && (r->k == N_STR || chk(c, r) == ty_slice(t_u8))) {
@@ -1955,7 +1957,9 @@ static int ew_of(Cx *c, Node *e)
         if (strcmp(head(e), "+") == 0 && e->n >= 3 && is_text(c, e)) /* (text joined) */
             return 0;
         for (k = 1; k < e->n; k++) /* (an operation within is looked into, not checked: checked, it would be made a slice) */
-            if ((ew_form(c, e->kid[k]) && ew_of(c, e->kid[k])) || chk(c, e->kid[k])->slice) /* (not element-wise: checked as it is) */
+            if ((ew_form(c, e->kid[k]) && ew_of(c, e->kid[k])) || chk(c, e->kid[k])->slice || /* (not element-wise: checked as it is) */
+                (e->kid[k]->k != N_STR && node_aty(e->kid[k])->k == K_ARR && !(e->n == 2 && strcmp(head(e), "&") == 0)))
+                /* (an array: all of it, as a slice; not &a, its address) */
                 return 1;
         return 0;
     }
@@ -2052,6 +2056,11 @@ static Node *ew_elem(Cx *c, Node *e, Node *d, u32 k, Node **len, Ty **t, int *li
             }
         }
         return r;
+    }
+    if (e->k != N_STR) {
+        if (!e->ty)
+            chk(c, e);
+        e = ew_whole(e); /* (an array: all of it) */
     }
     s = ew_bind(c, e, d);
     te = e->ty;
@@ -2216,7 +2225,11 @@ static Ty *ew_sum(Cx *c, Node *n)
     e = ew_elem(c, n->kid[1], d, k, &len, &t, &lit);
     if (!ty_isnum(t))
         return 0;
-    node_add(d, form(n, "=", ew_sym(n, "_r%u", k), form(n, ":", node_new(N_INT, n->line, n->col), ty_node(n, lit ? declared_type(n->kid[1]) : t))));
+    if (lit)
+        t = declared_type(n->kid[1]);
+    if (ty_isint(t) && t->sz < 8) /* (as std's sum: small integers add up in an i64) */
+        t = t_i64;
+    node_add(d, form(n, "=", ew_sym(n, "_r%u", k), form(n, ":", node_new(N_INT, n->line, n->col), ty_node(n, t))));
     node_add(d, form(n, "@", ew_sym(n, "_i%u", k), form(n, "..", node_new(N_INT, n->line, n->col), ew_sym(n, "_n%u", k))));
     node_add(d->kid[d->n - 1], form(n, "+=", ew_sym(n, "_r%u", k), e));
     node_add(d, ew_sym(n, "_r%u", k));
