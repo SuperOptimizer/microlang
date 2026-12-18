@@ -755,8 +755,11 @@ static void can_assign(Node *at, Ty *to, Ty *from)
         return;
     }
     if ((ty_isnum(to) || to->k == K_PTR) && (ty_isnum(from) || from->k == K_PTR || from->k == K_ARR)) {
-        if ((to->k == K_PTR && from->k == K_FLT) || (to->k == K_FLT && (from->k == K_PTR || from->k == K_ARR)))
-            ml_error(at, "%s cannot become %s", tyname(from), tyname(to));
+        if ((to->k == K_PTR && from->k == K_FLT) || (to->k == K_FLT && (from->k == K_PTR || from->k == K_ARR)) ||
+            (ty_isnum(to) && at && node_aty(at) && node_aty(at)->k == K_ARR)) /* (x = "a", x a number: an array is not one) */
+            ml_error(at, "%s cannot become %s",
+                     at && at->k == N_STR ? "text" : tyname(at && node_aty(at) && node_aty(at)->k == K_ARR ? node_aty(at) : from),
+                     tyname(to));
         return;
     }
     ml_error(at, "%s cannot become %s", tyname(from), tyname(to));
@@ -1412,6 +1415,9 @@ static Ty *chk_list(Cx *c, Node *n)
             n->op = 0;
             return chk(c, n);
         }
+        if ((node_aty(n->kid[1])->k == K_ARR || t->slice) && !is_sym(n->kid[2], "n") && !is_sym(n->kid[2], "p"))
+            ml_error(n->kid[2], "'.%s' of %s: its length is .n%s", intern_str(n->kid[2]->sym), tyname(node_aty(n->kid[1])),
+                     t->slice ? ", its address .p" : "");
         if (t->k == K_PTR && t->b->k == K_REC)
             t = t->b;
         if (t->k != K_REC)
@@ -1625,6 +1631,12 @@ static Ty *chk_list(Cx *c, Node *n)
                 ml_error(d, "a map indexed must be a variable or a place in memory");
             if (key->k == N_STR && t->b->fty[1]->slice)
                 key = str_slice(key);
+            else {
+                Ty *kt = t->b->fty[1], *g = chk(c, key);
+                if ((kt->slice || num_rec(kt) || kt->k == K_REC) != (g->slice || g->k == K_REC || node_aty(key)->k == K_ARR) ||
+                    ((kt->slice || kt->k == K_REC) && g != kt && !(kt->slice && node_aty(key)->k == K_ARR && node_aty(key)->b == kt->b)))
+                    ml_error(key, "a key of %s is %s, not %s", tyname(t), tyname(kt), key->k == N_STR ? "text" : tyname(node_aty(key)));
+            }
             n->kid[0] = node_sym("*", n->line, n->col);
             n->kid[1] = form(n, "_mat", form(n, "&", d, 0), key);
             n->n = 2;
@@ -1687,6 +1699,9 @@ static Ty *chk_list(Cx *c, Node *n)
         }
         if (ew_of(c, n)) /* element by element */
             return elementwise(c, n, h, 0);
+        for (k = 1; k < n->n; k++)
+            if (n->kid[k]->k == N_STR) /* ("abc" - 1: its address, which is not what text is for) */
+                ml_error(n, "'%s' of text and a number (a piece of it is s[a..b]; text joins with + of text)", h);
         if (n->n == 3 && strchr("+-*/%", h[0]) && !h[1] && (num_rec(chk(c, n->kid[1])) || num_rec(chk(c, n->kid[2]))))
             return rec_arith(c, n, h);
         chk(c, n->kid[1]);

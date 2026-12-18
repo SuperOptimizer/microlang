@@ -1,4 +1,3 @@
-# expect: a map's key is a number, a pointer or a slice, not P
-rec P x:i y:i
-d:[P]i
-pr d.n
+# expect: a key of [i64]i64 is i64, not text
+d[1] = 2
+pr d["x"]
