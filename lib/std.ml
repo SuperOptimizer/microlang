@@ -33,18 +33,36 @@ find s v =
 fill s v = @ i 0..s.n: s[i] = v
 iota s = @ i 0..s.n: s[i] = i
 rev s = @ i 0..s.n/2: sw s[i] s[s.n-1-i]
-# ascending, in place (Shell's sort: gaps halved)
+# ascending, in place: a quicksort (the median of three; the shorter part first, so the stack stays short), short runs by insertion
 sort s =
-  g = s.n/2
-  @ g > 0
-    @ i g..s.n
-      t = s[i]
-      j = i
-      @ j >= g && s[j-g] > t
-        s[j] = s[j-g]
-        j -= g
-      s[j] = t
-    g /= 2
+  @ s.n > 16
+    m = s.n/2
+    ? s[m] < s[0]: sw s[m] s[0]
+    ? s[s.n-1] < s[0]: sw s[s.n-1] s[0]
+    ? s[s.n-1] < s[m]: sw s[s.n-1] s[m]
+    p = s[m]
+    i = 0
+    j = s.n-1
+    @ 1
+      @ s[i] < p: i += 1
+      @ p < s[j]: j -= 1
+      ? i >= j: br
+      sw s[i] s[j]
+      i += 1
+      j -= 1
+    ? j+1 < s.n-j-1:
+      sort s[..j+1]
+      s = s[j+1..]
+    :
+      sort s[j+1..]
+      s = s[..j+1]
+  @ i 1..s.n
+    t = s[i]
+    j = i
+    @ j > 0 && t < s[j-1]
+      s[j] = s[j-1]
+      j -= 1
+    s[j] = t
 # sb s f: sorted by f of each, ascending, in place; stable (equal keys keep their order): sb s \x: -x.v puts the
 # greatest v first. A merge sort, through a buffer as long as s
 sb s f =
