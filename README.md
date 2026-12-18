@@ -138,7 +138,8 @@ calls are of its own, std's of std's.
 A bare name of a zero-parameter function is a call (`hi` is `hi()`), as are `br`, `co`, `^`, `pr`.
 
 **Records.** `rec V x:f y:f` lays out fields as C would. `V(1 2)` makes one (fields left out are 0), `v.x`
-reads and writes a field, through a pointer too (`p.x` for `p:*V`), `w = v` copies. Records are passed by
+reads and writes a field, through a pointer too (`p.x` for `p:*V`), `w = v` copies. `+ - * / %` of records of
+numbers work field by field, a number standing for every field: `(a + b)/2`, `p += V(0 0 1)`. Records are passed by
 address (the callee copies) and returned through a hidden first argument, so they do not cross into C by value.
 `pr` prints one as `{1 2}`.
 

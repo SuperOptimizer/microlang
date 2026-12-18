@@ -539,6 +539,8 @@ static int ew_of(Cx *c, Node *e);
 static Fn *ew_fn(Cx *c, Node *e);
 static int ew_ix(Node *e);
 static int is_text(Cx *c, Node *n);
+static Ty *num_rec(Ty *t);
+static Ty *rec_arith(Cx *c, Node *n, const char *h);
 static int ew_form(Cx *c, Node *e);
 static Ty *ew_sum(Cx *c, Node *n);
 static void map_decl(Cx *c, Node *l, Node *r);
@@ -1411,6 +1413,14 @@ static Ty *chk_list(Cx *c, Node *n)
             n->kid[2] = form(n, "_cat", node_copy(l), r);
             return chk(c, n);
         }
+        if (num_rec(l->ty) && strchr("+-*/%", h[0]) && h[1] == '=') { /* r op= e of a record: r = r op e */
+            char op[2];
+            op[0] = h[0];
+            op[1] = 0;
+            n->kid[0] = node_sym("=", n->line, n->col);
+            n->kid[2] = form(n, op, node_copy(l), r);
+            return chk(c, n);
+        }
         if (l->ty->slice) /* (r not checked first: it is fused into the loop) */
             return elementwise(c, n, h, 1);
         chk(c, r);
@@ -1572,6 +1582,8 @@ static Ty *chk_list(Cx *c, Node *n)
         }
         if (ew_of(c, n)) /* element by element */
             return elementwise(c, n, h, 0);
+        if (n->n == 3 && strchr("+-*/%", h[0]) && !h[1] && (num_rec(chk(c, n->kid[1])) || num_rec(chk(c, n->kid[2]))))
+            return rec_arith(c, n, h);
         chk(c, n->kid[1]);
         need_value(n->kid[1]);
         t = n->kid[1]->ty;
@@ -1991,6 +2003,41 @@ static Ty *elementwise(Cx *c, Node *n, const char *h, int inplace)
     node_add(d, form(n, "@", ew_sym(n, "_i%u", k), form(n, "..", node_new(N_INT, n->line, n->col), ew_sym(n, "_n%u", k))));
     node_add(d->kid[d->n - 1], body);
     node_add(d, x);
+    *n = *d;
+    return chk(c, n);
+}
+
+/* a record of numbers (not a slice, a map or a lambda's) */
+static Ty *num_rec(Ty *t)
+{
+    u32 k;
+    if (t->k != K_REC || t->slice || t->map || t->lam || !t->nf)
+        return 0;
+    for (k = 0; k < t->nf; k++)
+        if (!ty_isnum(t->fty[k]))
+            return 0;
+    return t;
+}
+
+/* a op b, a or b a record of numbers: field by field, a number for each field of the other,
+   (do (= _aK a) (= _bK b) (R (op _aK.f1 _bK.f1) ...)) */
+static Ty *rec_arith(Cx *c, Node *n, const char *h)
+{
+    Node *a = n->kid[1], *b = n->kid[2], *d = form(n, "do", 0, 0), *r;
+    Ty *t = num_rec(a->ty) ? a->ty : b->ty;
+    u32 k = ew_count++, j;
+    if ((num_rec(a->ty) && num_rec(b->ty) && a->ty != b->ty) || (!num_rec(a->ty) && !ty_isnum(a->ty)) ||
+        (!num_rec(b->ty) && !ty_isnum(b->ty)))
+        ml_error(n, "'%s' of %s and %s", h, tyname(a->ty), tyname(b->ty));
+    node_add(d, form(n, "=", ew_sym(n, "_a%u", k), a));
+    node_add(d, form(n, "=", ew_sym(n, "_b%u", k), b));
+    r = form(n, intern_str(t->name), 0, 0);
+    for (j = 0; j < t->nf; j++) {
+        Node *x = num_rec(a->ty) ? form(n, ".", ew_sym(n, "_a%u", k), node_sym(intern_str(t->fname[j]), n->line, n->col)) : ew_sym(n, "_a%u", k);
+        Node *y = num_rec(b->ty) ? form(n, ".", ew_sym(n, "_b%u", k), node_sym(intern_str(t->fname[j]), n->line, n->col)) : ew_sym(n, "_b%u", k);
+        node_add(r, form(n, h, x, y));
+    }
+    node_add(d, r);
     *n = *d;
     return chk(c, n);
 }
